@@ -2,6 +2,7 @@
 // report and the 2040 verdict. render(el, view) draws it from plain values; actions come back through view.on*.
 
 import { CONFIG } from "./state.js";
+import { damping } from "./rules.js";
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const bn = (rm) => (Math.abs(rm) < 0.1e9 ? `RM ${Math.max(1, Math.round(rm / 1e6))} m` : `RM ${(rm / 1e9).toFixed(1)} bn`);
@@ -9,11 +10,31 @@ const money = (b) => `RM ${b.toFixed(1)} bn`;
 const people = (n) => Math.round(n).toLocaleString("en-MY");
 const pct = (x, digits = 1) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(digits)}%`;
 const ICON = { park: "🏭", university: "🎓", defences: "🌊" };
-const EFFECT = {
-  park: `GDP growth +${CONFIG.buildings.park.gdpBonus * 100} points (less in big districts); tree cover −2%`,
-  university: `Science +1 a year; GDP growth +${CONFIG.buildings.university.gdpBonus * 100} point after ${CONFIG.buildings.university.delay} years`,
-  defences: "Halves this district's flood damage",
+// Growth points, to one decimal (two when small, so a big district's bonus does not read as zero).
+const points = (x) => {
+  const p = x * 100;
+  return `+${p.toFixed(p < 0.095 ? 2 : 1)} ${p > 0.95 && p < 1.05 ? "point" : "points"}`;
 };
+
+// What one more of `type` does in district `d`, from the same numbers the rules use: the growth bonus after this
+// district's damping, and for defences what a flood year costs here now (rules.floodsFor, before this defence).
+export function effect(type, d, game) {
+  const { park, university, defences } = CONFIG.buildings;
+  if (type === "park") return `GDP growth ${points(park.gdpBonus / damping(d.gdp))} a year here; tree cover −2%`;
+  if (type === "university") {
+    return `Science +${university.science} a year; GDP growth ${points(university.gdpBonus / damping(d.gdp))} here after `
+      + `${university.delay} years`;
+  }
+  const f = game.floods[d.state];
+  const peers = game.districts.filter((x) => x.state === d.state);
+  const gdp = peers.reduce((a, x) => a + x.gdp, 0);
+  const pop = peers.reduce((a, x) => a + x.pop, 0);
+  const full = Math.min((gdp * f.damage * CONFIG.floodMultiplier * d.pop) / pop, d.gdp * CONFIG.floodMaxShare);
+  const built = d.buildings.filter((b) => b.type === "defences").length;
+  const now = full * Math.pow(defences.floodFactor, built);
+  return `Halves flood damage here: ${f.name} floods in ${Math.round(f.chance * 100)}% of years, costing this district `
+    + `about ${bn(now)} each time${built ? ` with ${built} defence${built > 1 ? "s" : ""}` : ""}`;
+}
 
 export function injectCss() {
   if (document.getElementById("game-css")) return;
@@ -83,7 +104,7 @@ function district(v) {
     return `<div class="game-build">
       <span class="ic" aria-hidden="true">${ICON[type]}</span>
       <span class="nm"><b>${esc(spec.name)}</b> · ${have}/${CONFIG.maxPerBuilding}${pending ? ` (${pending} from next year)` : ""}
-        <small>${esc(EFFECT[type])}</small></span>
+        <small>${esc(effect(type, d, v.game))}</small></span>
       <button type="button" class="game-btn" data-build="${type}" ${check.ok ? "" : `disabled title="${esc(check.reason)}"`}
         aria-label="Build ${esc(spec.name)} in ${esc(d.name)} for ${money(spec.cost)}">${money(spec.cost)}</button>
     </div>`;
