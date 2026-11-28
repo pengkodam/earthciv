@@ -1,0 +1,138 @@
+// A new game built from the map's own data, and saving / loading it. Plain objects only, no DOM, so node can run it.
+// Input is the parsed JSON the app already loads: counties.json, states.json, lenses.json and disasters.json.
+
+export const CONFIG = {
+  startYear: 2026,
+  endYear: 2040,
+  budgetShare: 0.02, // of national GDP, paid into the treasury each turn
+  baseGrowth: 0.03, // yearly GDP growth before buildings and floods
+  maxPerBuilding: 3, // copies of one building in one district
+  buildings: {
+    park: { name: "Industrial park", cost: 4, gdpBonus: 0.015, treeLoss: 0.02 },
+    university: { name: "University", cost: 6, science: 1, gdpBonus: 0.01, delay: 3 },
+    defences: { name: "Flood defences", cost: 3, floodFactor: 0.5 },
+  },
+  // A state's flood year is one whose losses passed this share of its GDP. Losses are DOSM's current-price RM and GDP
+  // is 2015-price RM: close enough for a model, not for accounts. DOSM's 2021 state rows leave out agriculture and
+  // infrastructure, so 2021 is understated (Kelantan's 0.087% would likely pass with them).
+  floodYearShare: 0.001,
+  floodChance: [0.1, 0.9],
+  floodMultiplier: 1, // damage scale, tuned on day 5
+  floodMaxShare: 0.5, // no flood takes more than this share of a district's GDP
+  treasuryRepairShare: 0.5, // the treasury pays this share of flood damage
+  score: { gdp: 0.5, science: 0.25, fairness: 0.25, scienceRef: 50, floodWeight: 1 },
+  poorestStates: 5,
+};
+
+// Putrajaya's GDP is counted in Kuala Lumpur's, so the game treats the two as one district.
+const MERGE = { "1601": "1401" };
+const MERGED_NAME = { "1401": "Kuala Lumpur & Putrajaya" };
+const MERGED_STATE = { PJY: "KUL" };
+
+const yearly = (fiveYear) => Math.pow(1 + fiveYear, 1 / 5) - 1;
+
+function table(doc) {
+  const at = Object.fromEntries(doc.columns.map((c, k) => [c, k]));
+  return doc.rows.map((r) => Object.fromEntries(Object.entries(at).map(([c, k]) => [c, r[k]])));
+}
+
+function floodOdds(disasters, states, gdpByState) {
+  const out = {};
+  const [lo, hi] = CONFIG.floodChance;
+  for (const s of states) {
+    const abbr = MERGED_STATE[s.abbr] || s.abbr;
+    if (out[abbr]) continue;
+    const losses = disasters.floods.states[abbr]?.loss_k || [];
+    const gdp = gdpByState[abbr];
+    const shares = losses.filter((x) => x !== null).map((k) => (k * 1000) / gdp);
+    const floodYears = shares.filter((x) => x > CONFIG.floodYearShare);
+    const chance = shares.length ? floodYears.length / shares.length : 0;
+    out[abbr] = {
+      name: s.abbr === abbr ? s.name : abbr,
+      chance: Math.min(hi, Math.max(lo, chance)),
+      // Damage of a flood year as a share of state GDP; a state with no flood year in the data uses its worst year.
+      damage: floodYears.length
+        ? floodYears.reduce((a, b) => a + b, 0) / floodYears.length
+        : Math.max(0, ...shares),
+    };
+  }
+  return out;
+}
+
+export function newGame({ counties, states, lenses, disasters }, seed = 1) {
+  const growthLens = lenses.lenses.find((l) => l.id === "growth").values;
+  const abbrOf = Object.fromEntries(states.map((s) => [s.name, MERGED_STATE[s.abbr] || s.abbr]));
+  const stateGrowth = Object.fromEntries(states.map((s) => [s.abbr, s.growth]));
+  const abbrRaw = Object.fromEntries(states.map((s) => [s.name, s.abbr]));
+  // Putatan has no hex of its own: it takes its state's trend.
+  const fiveYear = (r) =>
+    r.cell !== null && growthLens[r.cell] !== null ? growthLens[r.cell] : stateGrowth[abbrRaw[r.state]];
+  const byId = {};
+  for (const r of table(counties)) {
+    const into = MERGE[r.geoid];
+    if (into) continue;
+    const abbr = abbrOf[r.state];
+    if (!abbr) throw new Error(`no state for district ${r.geoid} (${r.state})`);
+    const g5 = fiveYear(r);
+    byId[r.geoid] = {
+      id: r.geoid, geoids: [r.geoid], name: MERGED_NAME[r.geoid] || r.name, state: abbr,
+      pop: r.population, gdp: r.gdp, growth: yearly(g5), treeLoss: 0, buildings: [],
+    };
+  }
+  for (const r of table(counties)) {
+    const into = MERGE[r.geoid];
+    if (!into) continue;
+    const d = byId[into];
+    d.geoids.push(r.geoid);
+    d.growth = (d.growth * d.pop + yearly(fiveYear(r)) * r.population) / (d.pop + r.population);
+    d.pop += r.population;
+    d.gdp += r.gdp || 0;
+  }
+  const districts = Object.values(byId);
+  for (const d of districts) {
+    if (!(d.gdp > 0 && d.pop > 0)) throw new Error(`district ${d.id} has no GDP or residents`);
+  }
+  const gdpByState = {};
+  for (const d of districts) gdpByState[d.state] = (gdpByState[d.state] || 0) + d.gdp;
+  const floods = floodOdds(disasters, states, gdpByState);
+  for (const abbr of Object.keys(gdpByState)) if (!floods[abbr]) throw new Error(`no flood data for ${abbr}`);
+
+  const game = {
+    version: 1, seed, year: CONFIG.startYear, over: false,
+    treasury: 0, science: 0, floodLoss: 0, built: 0,
+    districts, floods, start: null, history: [],
+  };
+  game.start = snapshot(game);
+  game.start.poorest = Object.entries(game.start.perResByState)
+    .sort((a, b) => a[1] - b[1]).slice(0, CONFIG.poorestStates).map(([abbr]) => abbr);
+  game.treasury = income(game);
+  return game;
+}
+
+// National and per-state GDP per resident: what the score compares against 2026.
+export function snapshot(game) {
+  const by = {};
+  let gdp = 0, pop = 0;
+  for (const d of game.districts) {
+    gdp += d.gdp; pop += d.pop;
+    const s = (by[d.state] ||= { gdp: 0, pop: 0 });
+    s.gdp += d.gdp; s.pop += d.pop;
+  }
+  return {
+    gdp, pop, perRes: gdp / pop,
+    perResByState: Object.fromEntries(Object.entries(by).map(([k, s]) => [k, s.gdp / s.pop])),
+  };
+}
+
+// The treasury's yearly income in RM billions.
+export function income(game) {
+  return (game.districts.reduce((a, d) => a + d.gdp, 0) * CONFIG.budgetShare) / 1e9;
+}
+
+export const serialise = (game) => JSON.stringify(game);
+
+export function load(text) {
+  const game = JSON.parse(text);
+  if (game?.version !== 1 || !Array.isArray(game.districts)) throw new Error("not a saved game");
+  return game;
+}

@@ -1,0 +1,153 @@
+// The game's rules: pure functions over the plain objects state.js makes. No DOM. Each returns a new game and never
+// changes the one it was given. Randomness comes from the game's seed and the year, so a game replays exactly and a
+// saved game continues the same way it would have.
+
+import { CONFIG, income, snapshot } from "./state.js";
+
+// mulberry32, seeded from (seed, year).
+export function rngFor(seed, year) {
+  let a = (Math.imul(seed >>> 0, 2654435761) ^ Math.imul(year, 40503)) >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const clone = (x) => structuredClone(x);
+const count = (d, type) => d.buildings.filter((b) => b.type === type).length;
+
+// Buildings paid for this year take effect next year; a university's GDP bonus waits `delay` more years.
+const active = (d, type, year) => d.buildings.filter((b) => b.type === type && b.year < year);
+
+// A bonus shrinks with the district's size: divided by log10(GDP in RM billions + 10), so a district of RM 0 bn gets it
+// whole and Kuala Lumpur (about RM 217 bn) gets about 42% of it.
+export const damping = (gdp) => Math.log10(gdp / 1e9 + 10);
+
+export function canBuild(game, districtId, type) {
+  const spec = CONFIG.buildings[type];
+  if (!spec) return { ok: false, reason: "unknown building" };
+  if (game.over) return { ok: false, reason: "the game is over" };
+  const d = game.districts.find((x) => x.id === districtId);
+  if (!d) return { ok: false, reason: "unknown district" };
+  if (count(d, type) >= CONFIG.maxPerBuilding) return { ok: false, reason: `already ${CONFIG.maxPerBuilding} here` };
+  if (game.treasury < spec.cost) return { ok: false, reason: "not enough money" };
+  return { ok: true };
+}
+
+export function build(game, districtId, type) {
+  const check = canBuild(game, districtId, type);
+  if (!check.ok) return { game, error: check.reason };
+  const next = clone(game);
+  const d = next.districts.find((x) => x.id === districtId);
+  d.buildings.push({ type, year: next.year });
+  next.treasury -= CONFIG.buildings[type].cost;
+  next.built += 1;
+  return { game: next };
+}
+
+// The GDP growth bonus a district's buildings give in `year`, after damping.
+export function buildingBonus(d, year) {
+  const { park, university } = CONFIG.buildings;
+  const raw = active(d, "park", year).length * park.gdpBonus
+    + d.buildings.filter((b) => b.type === "university" && year - b.year > university.delay).length
+      * university.gdpBonus;
+  return raw / damping(d.gdp);
+}
+
+// Which states flood in `year`, and how hard. Damage is shared out by residents and halved by each flood defence.
+export function floodsFor(game, year, rng) {
+  const hit = [];
+  const byState = {};
+  for (const d of game.districts) (byState[d.state] ||= []).push(d);
+  for (const abbr of Object.keys(byState).sort()) {
+    const f = game.floods[abbr];
+    if (!(rng() < f.chance)) continue;
+    const ds = byState[abbr];
+    const gdp = ds.reduce((a, d) => a + d.gdp, 0);
+    const pop = ds.reduce((a, d) => a + d.pop, 0);
+    const loss = gdp * f.damage * CONFIG.floodMultiplier;
+    const districts = ds.map((d) => {
+      const defences = active(d, "defences", year).length;
+      const full = Math.min((loss * d.pop) / pop, d.gdp * CONFIG.floodMaxShare);
+      const actual = full * Math.pow(CONFIG.buildings.defences.floodFactor, defences);
+      return { id: d.id, loss: actual, saved: full - actual };
+    });
+    hit.push({ state: abbr, name: f.name, loss: districts.reduce((a, x) => a + x.loss, 0), districts });
+  }
+  return hit;
+}
+
+// Ends the current year: growth, buildings, floods and the next year's income. Returns {game, report}.
+export function endTurn(game) {
+  if (game.over) return { game, report: null };
+  const next = clone(game);
+  const year = next.year;
+  const rng = rngFor(next.seed, year);
+  const before = snapshot(next);
+
+  let science = 0;
+  const online = [];
+  for (const d of next.districts) {
+    science += active(d, "university", year).length * CONFIG.buildings.university.science;
+    for (const b of d.buildings) {
+      if (b.year === year - 1) {
+        online.push({ id: d.id, type: b.type });
+        if (b.type === "park") d.treeLoss += CONFIG.buildings.park.treeLoss;
+      }
+    }
+    d.pop *= 1 + d.growth;
+    d.gdp *= 1 + CONFIG.baseGrowth + buildingBonus(d, year);
+  }
+
+  const floods = floodsFor(next, year, rng);
+  const lossOf = {};
+  for (const f of floods) for (const x of f.districts) lossOf[x.id] = x.loss;
+  for (const d of next.districts) if (lossOf[d.id]) d.gdp -= lossOf[d.id];
+  const floodLoss = floods.reduce((a, f) => a + f.loss, 0);
+  const repairs = (floodLoss * CONFIG.treasuryRepairShare) / 1e9;
+
+  next.science += science;
+  next.floodLoss += floodLoss;
+  next.treasury -= repairs;
+  const after = snapshot(next);
+  const report = {
+    year, science, online, floods, repairs,
+    gdpChange: after.gdp / before.gdp - 1,
+    perResChange: after.perRes / before.perRes - 1,
+  };
+  if (year >= CONFIG.endYear) {
+    next.over = true;
+  } else {
+    next.year = year + 1;
+    report.income = income(next);
+    next.treasury += report.income;
+  }
+  next.history.push({ year, gdp: after.gdp, pop: after.pop, treasury: next.treasury, floodLoss });
+  return { game: next, report };
+}
+
+// The score, so far or final, out of about 100 for a game that matches the base trend.
+export function score(game) {
+  const now = snapshot(game);
+  const s = CONFIG.score;
+  const gdpIndex = now.perRes / game.start.perRes;
+  const scienceIndex = game.science / s.scienceRef;
+  const poor = game.start.poorest;
+  const poorGrowth = poor.reduce((a, k) => a + now.perResByState[k] / game.start.perResByState[k], 0) / poor.length;
+  const fairness = poorGrowth / gdpIndex;
+  const floodPenalty = (game.floodLoss / game.start.gdp) * 100 * s.floodWeight;
+  const total = 100 * (s.gdp * gdpIndex + s.science * scienceIndex + s.fairness * fairness) - floodPenalty;
+  return { total, gdpIndex, scienceIndex, fairness, floodPenalty };
+}
+
+export function verdict(game) {
+  const sc = score(game);
+  if (game.built === 0) return "Caretaker: the economy grew on its own";
+  if (sc.floodPenalty > 5) return "Washed out: the rain won";
+  if (sc.fairness < 0.97) return "Built where it already rained money";
+  if (sc.fairness > 1.03) return "Lifted the states that needed it";
+  return "Steady hand";
+}
