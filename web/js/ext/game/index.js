@@ -203,6 +203,7 @@ export async function install(app) {
       score: session.score(),
       verdict: session.verdict(),
       base: game.over ? scoreOf(session.baseline()) : null,
+      baseScience: game.over ? session.baseline().science : 0,
       lensId,
       lenses: Object.entries(LENSES).map(([id, l]) => ({ id, name: l.name })),
       canBuild: session.canBuild,
@@ -255,8 +256,12 @@ export async function install(app) {
   app.on("mode", ({ name }) => btn?.setAttribute("aria-pressed", String(name === "game")));
 
   app.registerMode("game", {
-    async enter() {
+    async enter(params = {}) {
+      const cam = { x: app.cam.x, y: app.cam.y, scale: app.cam.scale };
       dock = app.ui.dock("right", { width: 360, label: "Game" });
+      // Opened from a URL with a view (a reload), the camera is already where the URL put it, panel open: keep it there.
+      // Otherwise the app would re-centre for the narrower map on every reload and the view would creep sideways.
+      if (params.fromUrl) { app.cam.flyTo(cam.x, cam.y, cam.scale, 1); app.requestDraw(); }
       dock.innerHTML = `<div class="game"><p class="game-hint">Loading the game…</p></div>`;
       dock.addEventListener("click", onClick);
       try {
@@ -293,7 +298,8 @@ export async function install(app) {
   app.hash.register("game", {
     get: () => (app.mode === "game" ? "1" : null),
     set(v) {
-      if (v && app.mode !== "game") app.setMode("game");
+      // Only a URL with its own view (at=) keeps the camera; a bare #game=1 link lets the app fit the country.
+      if (v && app.mode !== "game") app.setMode("game", { fromUrl: /(^|[#&])at=/.test(location.hash) });
       else if (!v && app.mode === "game") app.setMode(null);
     },
   });

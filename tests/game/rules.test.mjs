@@ -88,13 +88,15 @@ test("build never changes the game it was given", () => {
 
 test("diminishing returns: a big district gains less from the same park", () => {
   assert.equal(damping(0), 1);
-  assert.equal(damping(90e9), 2);
+  assert.equal(damping(15e9), 2); // sqrt(15 / 5 + 1) with dampingRef RM 5 bn
+  assert.ok(damping(217e9) > 6, "Kuala Lumpur keeps about a sixth of a bonus");
   let g = fixture();
   g = build(g, "A", "park").game;
   g = build(g, "B", "park").game;
   const [a, b] = g.districts;
   assert.ok(Math.abs(buildingBonus(a, g.year + 1) - CONFIG.buildings.park.gdpBonus) < 1e-12);
-  assert.ok(Math.abs(buildingBonus(b, g.year + 1) - CONFIG.buildings.park.gdpBonus / 2) < 1e-12);
+  assert.ok(Math.abs(buildingBonus(b, g.year + 1) - CONFIG.buildings.park.gdpBonus / damping(90e9)) < 1e-12);
+  assert.ok(buildingBonus(b, g.year + 1) < buildingBonus(a, g.year + 1) / 4);
 });
 
 test("a university adds Science the next turn and GDP only after three more", () => {
@@ -150,7 +152,9 @@ test("flood defences halve a district's share of the damage", () => {
   const dry = play({ ...g, floods: { S: { ...g.floods.S, chance: 0 } } }, 1).game;
   const repairs = flooded.floodLoss * CONFIG.treasuryRepairShare / 1e9;
   assert.ok(repairs > 0);
-  assert.ok(Math.abs(dry.treasury - flooded.treasury - repairs) < 0.05, "the treasury pays half the damage");
+  const gdp = (g) => g.districts.reduce((s, d) => s + d.gdp, 0);
+  const lostIncome = ((gdp(dry) - gdp(flooded)) * CONFIG.budgetShare) / 1e9; // a smaller economy, a smaller budget
+  assert.ok(Math.abs(dry.treasury - flooded.treasury - repairs - lostIncome) < 1e-9, "the treasury pays half the damage");
 });
 
 test("a whole game on the real data stays finite, ends in 2040 and scores", () => {

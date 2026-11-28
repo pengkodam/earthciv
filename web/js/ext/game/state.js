@@ -7,8 +7,9 @@ export const CONFIG = {
   budgetShare: 0.02, // of national GDP, paid into the treasury each turn
   baseGrowth: 0.03, // yearly GDP growth before buildings and floods
   maxPerBuilding: 3, // copies of one building in one district
+  dampingRef: 5e9, // a building's bonus is divided by sqrt(district GDP / dampingRef + 1)
   buildings: {
-    park: { name: "Industrial park", cost: 4, gdpBonus: 0.015, treeLoss: 0.02 },
+    park: { name: "Industrial park", cost: 4, gdpBonus: 0.03, treeLoss: 0.02 },
     university: { name: "University", cost: 6, science: 1, gdpBonus: 0.01, delay: 3 },
     defences: { name: "Flood defences", cost: 3, floodFactor: 0.5 },
   },
@@ -17,10 +18,12 @@ export const CONFIG = {
   // infrastructure, so 2021 is understated (Kelantan's 0.087% would likely pass with them).
   floodYearShare: 0.001,
   floodChance: [0.1, 0.9],
-  floodMultiplier: 1, // damage scale, tuned on day 5
+  // Damage is DOSM's recorded losses times this, so floods weigh on choices (day 5: at 1 they cost about 2 points
+  // of ~87 and defences never paid back).
+  floodMultiplier: 4,
   floodMaxShare: 0.5, // no flood takes more than this share of a district's GDP
   treasuryRepairShare: 0.5, // the treasury pays this share of flood damage
-  score: { gdp: 0.5, science: 0.25, fairness: 0.25, scienceRef: 50, floodWeight: 1 },
+  score: { gdp: 0.5, science: 0.25, fairness: 0.25, scienceRef: 1400, floodWeight: 1 }, // Science counts as sqrt(science / scienceRef)
   poorestStates: 5,
 };
 

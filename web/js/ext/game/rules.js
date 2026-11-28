@@ -16,15 +16,22 @@ export function rngFor(seed, year) {
   };
 }
 
-const clone = (x) => structuredClone(x);
+// A copy endTurn may change: each district's numbers are new, while its buildings list, the flood odds and the start
+// figures are only read, so they are shared.
+const nextOf = (game) => ({
+  ...game,
+  districts: game.districts.map((d) => ({ ...d })),
+  history: [...game.history],
+});
 const count = (d, type) => d.buildings.filter((b) => b.type === type).length;
 
 // Buildings paid for this year take effect next year; a university's GDP bonus waits `delay` more years.
 const active = (d, type, year) => d.buildings.filter((b) => b.type === type && b.year < year);
 
-// A bonus shrinks with the district's size: divided by log10(GDP in RM billions + 10), so a district of RM 0 bn gets it
-// whole and Kuala Lumpur (about RM 217 bn) gets about 42% of it.
-export const damping = (gdp) => Math.log10(gdp / 1e9 + 10);
+// A bonus shrinks with the district's size: divided by sqrt(GDP / dampingRef + 1). A small district (RM 3 bn) gets
+// about 80% of it, Kuala Lumpur (about RM 217 bn) about 15%. Day 5: log10 damping let a few parks in the Klang Valley
+// outscore everything else.
+export const damping = (gdp) => Math.sqrt(gdp / CONFIG.dampingRef + 1);
 
 export function canBuild(game, districtId, type) {
   const spec = CONFIG.buildings[type];
@@ -40,12 +47,12 @@ export function canBuild(game, districtId, type) {
 export function build(game, districtId, type) {
   const check = canBuild(game, districtId, type);
   if (!check.ok) return { game, error: check.reason };
-  const next = clone(game);
-  const d = next.districts.find((x) => x.id === districtId);
-  d.buildings.push({ type, year: next.year });
-  next.treasury -= CONFIG.buildings[type].cost;
-  next.built += 1;
-  return { game: next };
+  // Copies only the district that changes; the rest is shared (nothing here mutates, and endTurn copies first).
+  const districts = game.districts.map((d) =>
+    d.id === districtId ? { ...d, buildings: [...d.buildings, { type, year: game.year }] } : d);
+  return {
+    game: { ...game, districts, treasury: game.treasury - CONFIG.buildings[type].cost, built: game.built + 1 },
+  };
 }
 
 // The GDP growth bonus a district's buildings give in `year`, after damping.
@@ -83,7 +90,7 @@ export function floodsFor(game, year, rng) {
 // Ends the current year: growth, buildings, floods and the next year's income. Returns {game, report}.
 export function endTurn(game) {
   if (game.over) return { game, report: null };
-  const next = clone(game);
+  const next = nextOf(game);
   const year = next.year;
   const rng = rngFor(next.seed, year);
   const before = snapshot(next);
@@ -134,7 +141,8 @@ export function score(game) {
   const now = snapshot(game);
   const s = CONFIG.score;
   const gdpIndex = now.perRes / game.start.perRes;
-  const scienceIndex = game.science / s.scienceRef;
+  // Square root: the first universities count most, so piling up Science pays less and less.
+  const scienceIndex = Math.sqrt(game.science / s.scienceRef);
   const poor = game.start.poorest;
   const poorGrowth = poor.reduce((a, k) => a + now.perResByState[k] / game.start.perResByState[k], 0) / poor.length;
   const fairness = poorGrowth / gdpIndex;
@@ -157,10 +165,10 @@ export function verdict(game, base = null) {
   const sc = score(game);
   if (game.built === 0) return "Caretaker: the economy grew on its own";
   const b = base ? score(base) : { fairness: sc.fairness, floodPenalty: sc.floodPenalty, gdpIndex: sc.gdpIndex };
-  if (sc.floodPenalty > 5 && sc.floodPenalty >= b.floodPenalty) return "Washed out: the rain won";
+  if (sc.floodPenalty > 0.15 * sc.total) return "Washed out: the rain won";
   if (sc.fairness - b.fairness > 0.01) return "Lifted the states that needed it";
   if (sc.fairness - b.fairness < -0.01) return "Built where it already rained money";
-  if (b.floodPenalty - sc.floodPenalty > 0.5) return "Kept the water out";
+  if (b.floodPenalty - sc.floodPenalty > 1) return "Kept the water out";
   if (sc.gdpIndex - b.gdpIndex > 0.02) return "Growth engine";
   return "Steady hand";
 }

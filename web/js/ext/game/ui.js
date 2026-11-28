@@ -136,7 +136,7 @@ function ending(v) {
       <thead><tr><th></th><th>You</th><th>Nothing built</th></tr></thead>
       <tbody>
         ${row("GDP per resident", s.gdpIndex, b.gdpIndex, x)}
-        ${row("Science", s.scienceIndex * CONFIG.score.scienceRef, b.scienceIndex * CONFIG.score.scienceRef, (n) => n.toFixed(0))}
+        ${row("Science", v.game.science, v.baseScience, (n) => n.toFixed(0))}
         ${row("Fairness", s.fairness, b.fairness, (n) => n.toFixed(2))}
         ${row("Flood losses", s.floodPenalty, b.floodPenalty, (n) => `−${n.toFixed(1)}`, -1)}
         ${row("<b>Score</b>", s.total, b.total, (n) => `<b>${n.toFixed(0)}</b>`)}
@@ -171,7 +171,7 @@ export function render(el, v) {
     ${district(v)}
     ${report(v)}
     <div class="game-foot">
-      <span class="sp">Saved in this browser. A model built from DOSM data, not a forecast.</span>
+      <span class="sp">Saved in this browser. A model built from DOSM data, not a forecast; flood damage is ${CONFIG.floodMultiplier}× DOSM's recorded losses.</span>
       <button type="button" class="game-btn" data-act="new">${v.confirmNew ? "Start over?" : "New game"}</button>
     </div>
   </div>`;
