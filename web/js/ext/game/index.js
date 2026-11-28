@@ -3,6 +3,7 @@
 // losses by state (disasters.json `floods.states`, today only Malaysia's) and districts.
 
 import { declares } from "../../app/edition.js";
+import { blockedBy, placeBadges } from "./badges.js";
 import { createSession } from "./session.js";
 import { score as scoreOf } from "./rules.js";
 import { injectCss, render } from "./ui.js";
@@ -112,29 +113,50 @@ export async function install(app) {
   });
   app.registerOverlay({
     id: "game-buildings", z: 120, space: "screen",
+    // Drawn after the city banners (z >= 100), so app.hitCity already knows where this frame's banners are.
     draw(ctx, cam) {
       if (app.mode !== "game" || !session?.game) return;
       const grid = app.w.grid;
       ctx.font = "12px system-ui, sans-serif";
       ctx.textBaseline = "middle";
+      const items = [];
       for (const d of session.game.districts) {
         if (!d.buildings.length) continue;
         const cell = anchorOf(d.id);
         if (cell == null) continue;
         const [sx, sy] = cam.toScreen(grid.cx(cell), grid.cy(cell));
-        if (sx < -40 || sy < -20 || sx > cam.w + 40 || sy > cam.h + 20) continue;
+        if (sx < -80 || sy < -60 || sx > cam.w + 80 || sy > cam.h + 60) continue;
         const parts = Object.keys(BADGE).map((t) => [t, d.buildings.filter((b) => b.type === t).length]).filter(([, n]) => n);
         const text = parts.map(([t, n]) => `${BADGE[t]}${n > 1 ? n : ""}`).join(" ");
-        const w = ctx.measureText(text).width + 8;
+        items.push({ id: d.id, x: sx, y: sy, w: ctx.measureText(text).width + 8, h: 18, text, gdp: d.gdp });
+      }
+      // The selected district's badge first, then the biggest economies.
+      items.sort((a, b) => (b.id === selected) - (a.id === selected) || b.gdp - a.gdp);
+      const textOf = new Map(items.map((it) => [it.id, it.text]));
+      for (const b of placeBadges(items, blockedBy((x, y) => app.hitCity(x, y)), { w: cam.w, h: cam.h })) {
+        if (b.moved) {
+          // A badge moved off its hex points back to it.
+          const cx = Math.max(b.x, Math.min(b.ax, b.x + b.w)), cy = Math.max(b.y, Math.min(b.ay, b.y + b.h));
+          ctx.strokeStyle = "rgba(236, 208, 142, 0.75)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(b.ax, b.ay);
+          ctx.lineTo(cx, cy);
+          ctx.stroke();
+          ctx.fillStyle = "rgba(236, 208, 142, 0.95)";
+          ctx.beginPath();
+          ctx.arc(b.ax, b.ay, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.fillStyle = "rgba(12, 18, 26, 0.85)";
         ctx.strokeStyle = "rgba(236, 208, 142, 0.9)";
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.roundRect(sx - w / 2, sy - 9, w, 18, 5);
+        ctx.roundRect(b.x, b.y, b.w, b.h, 5);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = "#efe4c6";
-        ctx.fillText(text, sx - w / 2 + 4, sy + 1);
+        ctx.fillText(textOf.get(b.id), b.x + 4, b.y + b.h / 2 + 1);
       }
     },
   });
