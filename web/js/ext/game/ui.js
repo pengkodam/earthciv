@@ -58,6 +58,7 @@ export function injectCss() {
 .game-build .ic { font-size: 18px; text-align: center; }
 .game-build .nm b { font-weight: 600; }
 .game-build .nm small { display: block; color: var(--ink-dim); font-size: 11.5px; }
+.game-build .bt { display: flex; gap: 4px; }
 .game-btn { background: var(--panel-2); border: 1px solid var(--line); color: var(--ink); border-radius: 4px; padding: 5px 10px;
   cursor: pointer; white-space: nowrap; }
 .game-btn:hover:not(:disabled) { border-color: var(--gold-bright); color: var(--gold-bright); }
@@ -94,6 +95,13 @@ function stats(v) {
   </div>`;
 }
 
+// How many of `type` one click may build in district d: what the cap still allows and the treasury can pay for.
+export function fillCount(game, d, type) {
+  const spec = CONFIG.buildings[type];
+  const room = CONFIG.maxPerBuilding - d.buildings.filter((b) => b.type === type).length;
+  return Math.max(0, Math.min(room, Math.floor(game.treasury / spec.cost)));
+}
+
 function district(v) {
   const d = v.district;
   if (!d) return v.game.over ? "" : `<div class="game-box game-hint">Click a district on the map to build there.</div>`;
@@ -101,12 +109,19 @@ function district(v) {
     const have = d.buildings.filter((b) => b.type === type).length;
     const pending = d.buildings.filter((b) => b.type === type && b.year === v.game.year).length;
     const check = v.canBuild(d.id, type);
+    const n = fillCount(v.game, d, type);
+    // One click builds as many as this district may still take and the treasury can pay for.
+    const fill = check.ok && n >= 2
+      ? `<button type="button" class="game-btn" data-build="${type}" data-n="${n}"
+        aria-label="Build ${n} × ${esc(spec.name)} in ${esc(d.name)} for ${money(n * spec.cost)}"
+        title="Build ${n} for ${money(n * spec.cost)}">×${n}</button>`
+      : "";
     return `<div class="game-build">
       <span class="ic" aria-hidden="true">${ICON[type]}</span>
       <span class="nm"><b>${esc(spec.name)}</b> · ${have}/${CONFIG.maxPerBuilding}${pending ? ` (${pending} from next year)` : ""}
         <small>${esc(effect(type, d, v.game))}</small></span>
-      <button type="button" class="game-btn" data-build="${type}" ${check.ok ? "" : `disabled title="${esc(check.reason)}"`}
-        aria-label="Build ${esc(spec.name)} in ${esc(d.name)} for ${money(spec.cost)}">${money(spec.cost)}</button>
+      <span class="bt"><button type="button" class="game-btn" data-build="${type}" ${check.ok ? "" : `disabled title="${esc(check.reason)}"`}
+        aria-label="Build ${esc(spec.name)} in ${esc(d.name)} for ${money(spec.cost)}">${money(spec.cost)}</button>${fill}</span>
     </div>`;
   }).join("");
   return `<div class="game-box game-district">

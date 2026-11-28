@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CONFIG, newGame } from "../../web/js/ext/game/state.js";
 import { build, canBuild, damping, floodsFor, score } from "../../web/js/ext/game/rules.js";
-import { effect, render } from "../../web/js/ext/game/ui.js";
+import { effect, fillCount, render } from "../../web/js/ext/game/ui.js";
 
 const read = (f) => JSON.parse(readFileSync(new URL(`../../web/data/my/${f}.json`, import.meta.url), "utf8"));
 const DATA = Object.fromEntries(["counties", "states", "lenses", "disasters"].map((f) => [f, read(f)]));
@@ -50,4 +50,27 @@ test("the panel renders a district's own numbers", () => {
   });
   assert.ok(el.innerHTML.includes(effect("park", d, g)));
   assert.ok(!el.innerHTML.includes("less in big districts"));
+});
+
+test("one click can fill a district's row: as many as the cap and the treasury allow", () => {
+  let g = newGame(DATA, 1);
+  const d = g.districts.find((x) => x.id === "1401");
+  const { park } = CONFIG.buildings;
+  assert.equal(fillCount(g, d, "park"), CONFIG.maxPerBuilding);
+  const row = (game) => {
+    const el = { innerHTML: "" };
+    render(el, {
+      game, district: game.districts.find((x) => x.id === d.id), report: null, score: score(game), verdict: null,
+      base: null, baseScience: 0, canBuild: (id, type) => canBuild(game, id, type), stateName: () => "KL",
+      confirmNew: false, lensId: null, lenses: [],
+    });
+    return el.innerHTML;
+  };
+  assert.match(row(g), new RegExp(`data-build="park" data-n="${CONFIG.maxPerBuilding}"`));
+  g = build(g, d.id, "park").game;
+  assert.equal(fillCount(g, g.districts.find((x) => x.id === d.id), "park"), CONFIG.maxPerBuilding - 1);
+  // The treasury caps it too, and with room for only one there is no fill button.
+  g = { ...g, treasury: park.cost * 1.5 };
+  assert.equal(fillCount(g, g.districts.find((x) => x.id === d.id), "park"), 1);
+  assert.doesNotMatch(row(g), /data-build="park" data-n=/);
 });

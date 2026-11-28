@@ -242,9 +242,14 @@ export async function install(app) {
       showLens(b.dataset.lens === lensId ? null : b.dataset.lens);
       return;
     }
+    // The panel is redrawn from scratch below; put focus back on the same control so Enter/Space can repeat it.
+    const again = b.dataset.build ? `[data-build="${b.dataset.build}"]:not([data-n])`
+      : b.dataset.act ? `[data-act="${b.dataset.act}"]` : null;
     if (b.dataset.build) {
-      const r = session.build(selected, b.dataset.build);
-      if (!r.ok) app.ui.toast?.(r.reason);
+      for (let i = 0, n = Number(b.dataset.n) || 1; i < n; i++) {
+        const r = session.build(selected, b.dataset.build);
+        if (!r.ok) { app.ui.toast?.(r.reason); break; }
+      }
       app.requestDraw();
     } else if (b.dataset.act === "end") {
       report = session.endTurn();
@@ -268,6 +273,10 @@ export async function install(app) {
       }
     }
     draw();
+    if (again) {
+      const next = dock.querySelector(`${again}:not(:disabled)`) || dock.querySelector('[data-act="end"]');
+      next?.focus({ preventScroll: true });
+    }
   }
 
   const btn = app.ui.addTopButton({
