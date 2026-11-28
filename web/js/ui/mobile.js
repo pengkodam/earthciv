@@ -38,6 +38,15 @@ export function initMobile({ app } = {}) {
       bar.classList.toggle("menu-open", open);
       menuBtn.setAttribute("aria-expanded", String(open));
     };
+    // The menu button names what the menu holds. Extensions add their buttons later (the game's Play, the advisors),
+    // so the name is built from the buttons themselves and rebuilt whenever they change.
+    const nameOf = (b) => (b.querySelector(".lbl")?.textContent || b.getAttribute("aria-label") || "").trim();
+    const nameMenu = () => {
+      const names = [...menu.querySelectorAll(":scope > button")].filter((b) => !b.hidden).map(nameOf).filter(Boolean);
+      menuBtn.setAttribute("aria-label", names.length ? `Menu: ${names.join(", ")}` : "Menu");
+    };
+    nameMenu();
+    new MutationObserver(nameMenu).observe(menu, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
     menuBtn.addEventListener("click", () => setOpen(!bar.classList.contains("menu-open")));
     // Choosing an item closes the menu (the item's own handler has already run).
     menu.addEventListener("click", (e) => {
