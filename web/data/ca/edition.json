@@ -2,7 +2,7 @@
   "contract": 3,
   "id": "ca",
   "name": "Canada",
-  "emblem": "🍁",
+  "emblem": "🇨🇦",
   "title": "EarthCiv — Canada",
   "description": "Explore the cities, terrain, and economy of Canada on EarthCiv’s interactive strategy map.",
   "map_label": "Hex map of Canada",
@@ -69,6 +69,7 @@
   "text": "text.json",
   "view": {
     "home_dock_band": 30,
+    "home_crop_north": 0.2,
     "banner_floor_scale": 0.12,
     "resource_groups": [
       {

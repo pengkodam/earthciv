@@ -103,24 +103,44 @@ class MakersWiringTest(unittest.TestCase):
         self.index = read("web", "js", "ext", "ports", "index.js")
         self.makers = MAKERS_PATH.read_text(encoding="utf-8")
 
-    def test_rules_need_no_other_script(self):
-        # tests/js imports the file outside a browser, so it must not import the app's modules or touch the page.
-        self.assertNotRegex(self.makers, r"(?m)^\s*import\s")
+    def test_rules_import_only_the_ratings_score(self):
+        # tests/js imports the file outside a browser: it may import the Ratings tab's rules, whose score orders a
+        # country's maps (they import only the stars' own rules), and nothing of the app, and it must not touch the page.
+        imports = re.findall(r'(?m)^\s*import\b[^;]*?\bfrom\s+"([^"]+)"', self.makers)
+        self.assertEqual(imports, ["./rankingsRatings.js"])
         self.assertNotRegex(self.makers, r"\b(document|window|localStorage)\b")
+
+    def test_a_countrys_card_follows_ratings_that_arrive_after_it(self):
+        # A card drawn before the ratings arrived is drawn again in their order; one drawn with them is left alone.
+        self.assertIn('if (view === "detail") cardRated = ratings.loaded;', self.index)
+        self.assertIn("syncCardOrder(); //", self.index)
+        self.assertIn("const list = cardPorts(iso);", self.index)
+
+    def test_enter_opens_the_map_shown_first_on_the_country_card(self):
+        self.assertRegex(self.index, r'function openPrimary\(\) \{[^}]+sideEl\.querySelector\("\.wv-cards \.port-card"\)')
 
     def test_world_view_names_the_maker_wherever_a_map_is_shown(self):
         self.assertRegex(self.index, r'import \{[^}]*\bmakerOf\b[^}]*\} from "\./makers\.js";')
-        # On a map's card, in both map bars, on its loading screen and in the note under it.
+        # On a map's card, in both map bars and on its loading screen.
         self.assertIn('<div class="pc-by">by ${makerNameHtml(maker)}</div>', self.index)
         self.assertIn("renderTopbarMaker(editionMaker,", self.index)
         self.assertIn('renderTopbarMaker(overlay.querySelector(".ports-vbar .map-maker"), port);', self.index)
         self.assertIn('id="ports-vloading-by"', self.index)
-        self.assertIn('class="ports-vnotice-by"', self.index)
         # The big button names the maker before anything else.
         self.assertIn("const by = maker ? `by ${maker.name} · ` : \"\";", self.index)
         css = read("web", "css", "ports.css")
         for cls in (".mk-av", ".mk-pic", ".mk-name", ".pc-by", ".map-maker-chip", ".wv-makers", ".mk-row", ".mk-map"):
             self.assertIn(cls, css)
+
+    def test_nothing_lies_over_a_map_that_shows(self):
+        # The viewer's bar names the open map and its maker, so no note covers the map, whose own buttons are often
+        # along its bottom edge. The one note stands in for a map the browser will not show here (plain HTTP).
+        load = re.search(r"\n  function loadIframeForPort\(port\) \{\n(.*?)\n  \}\n", self.index, re.S)
+        self.assertIsNotNone(load, "loadIframeForPort not found in web/js/ext/ports/index.js")
+        self.assertEqual(load.group(1).count("notice.hidden = false;"), 1)
+        self.assertIn("uses plain HTTP, which browsers do not show inside an HTTPS page.", load.group(1))
+        self.assertIn("notice.hidden = true;", load.group(1))
+        self.assertNotIn("dismiss-notice", self.index)
 
     def test_an_editions_row_names_its_maker_as_the_map_bars_do(self):
         # On the country list every edition has the same plain row: its emblem and name, its maker's face and

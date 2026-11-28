@@ -27,7 +27,7 @@
     {
       "id": "ca",
       "name": "Canada",
-      "emblem": "🍁",
+      "emblem": "🇨🇦",
       "status": "merged",
       "editionId": "ca",
       "scope": "country",
@@ -49,7 +49,7 @@
     {
       "id": "my",
       "name": "Malaysia",
-      "emblem": "🌺",
+      "emblem": "🇲🇾",
       "status": "merged",
       "editionId": "my",
       "scope": "country",
@@ -684,6 +684,27 @@
       "github_stars_checked": "2026-11-27"
     },
     {
+      "id": "rusciv",
+      "name": "Russia (rusciv)",
+      "emblem": "🇷🇺",
+      "status": "live",
+      "scope": "country",
+      "region": "Europe",
+      "countries": ["RU"],
+      "center": [37.6, 55.8],
+      "languages": ["en"],
+      "license": "MIT",
+      "repo": "alexisakov/kybernetikalanding",
+      "author": "alexisakov",
+      "url": "https://kybernetika.ai/",
+      "embed": true,
+      "description": "Russia on a 25 km hex grid, built from Rosstat's Regions of Russia (2023–2024 figures) and other open data, with 28 lenses from wages and life expectancy to forest and tundra.",
+      "author_twitter": "x1skv",
+      "author_twitter_source": "https://github.com/earthciv/earthciv/issues/48",
+      "github_stars": 0,
+      "github_stars_checked": "2026-11-28"
+    },
+    {
       "id": "great-steppe",
       "name": "The Great Steppe (Kazakhstan)",
       "emblem": "🇰🇿",
@@ -762,6 +783,25 @@
       "description": "Pakistan on a 10 km hex grid, built from Census 2023 and other public data: 29 lenses, district panels with ranks, city views, and a source named for every figure.",
       "github_stars": 0,
       "github_stars_checked": "2026-11-27"
+    },
+    {
+      "id": "nepalciv",
+      "name": "Nepal (nepalciv)",
+      "emblem": "🇳🇵",
+      "status": "live",
+      "scope": "country",
+      "region": "Asia",
+      "countries": ["NP"],
+      "center": [87.3, 27.0],
+      "languages": ["en"],
+      "license": "MIT",
+      "repo": "Sumpy1/nepalciv",
+      "author": "Sumpy1",
+      "url": "https://sumpy1.github.io/nepalciv/",
+      "embed": true,
+      "description": "Nepal on a 5 km hex grid, from the Terai to the High Himalaya, built from the 2021 census and other public data: 22 lenses, 19 airports, 17 hydropower plants and Nepal's eight peaks over 8,000 m.",
+      "github_stars": 0,
+      "github_stars_checked": "2026-11-28"
     },
     {
       "id": "civmap",

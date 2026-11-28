@@ -41,7 +41,7 @@ edition state in the hash (such as `/#city=35620`) open the default edition. Lin
   "default": "us",
   "editions": [
     {"id": "us", "name": "United States", "emblem": "★"},
-    {"id": "ca", "name": "Canada", "emblem": "🍁"}
+    {"id": "ca", "name": "Canada", "emblem": "🇨🇦"}
   ]
 }
 ```
@@ -51,8 +51,9 @@ lower case, the country's ISO 3166-1 alpha-2 code where there is one. `name` and
 the menu can be built without loading every manifest.
 
 `emblem` is drawn on the round badge of the edition's row on the world map and of its share images. Beside the
-edition's name, in the menu and in lists, an emblem that is an emoji (🍁) is the edition's icon. One that is not, such
-as the U.S. star, would read as no icon there, so the country's flag takes its place (`web/js/ui/mapPicker.js`).
+edition's name, in the menu and in lists, an emblem that is an emoji, such as a flag (🇨🇦, 🇲🇾), is the edition's
+icon. One that is not, such as the U.S. star, would read as no icon there, so the country's flag takes its place
+(`web/js/ui/mapPicker.js`).
 
 On the world map every edition has the same plain row, under "EarthCiv editions": its emblem and name, and its
 maker's picture and account. Nothing in this index dresses one edition's row differently from another's.
@@ -102,7 +103,8 @@ maker's picture and account. Nothing in this index dresses one edition's row dif
 | Hint | What it does |
 | --- | --- |
 | `home_dock_band` | Pixels of the home view kept clear above the lens dock (a tall country fits better). |
-| `banner_floor_scale` | Below this zoom, city banners shrink no further. |
+| `home_crop_north` | Share of the land's height, from its northern edge, that the home view may leave out when the land is taller than the window (0 to 0.5), so a country that lives in its south is not squeezed into a strip. Links' zoom levels stay relative to the whole land. |
+| `banner_floor_scale` | Scales the population a city needs for its banner at each zoom (the edition's share of the U.S. population). |
 | `resource_groups` | How the Energy advisor groups resource types (`id`, `label`, `types`). |
 | `trade_arcs_one_side` | Draw every trade route bending the same way. |
 | `emblem_color` | The emblem's colour on share images. |

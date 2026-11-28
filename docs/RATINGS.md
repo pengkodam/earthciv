@@ -6,8 +6,11 @@ the same star again takes it back. A map that is open has the same stars in the 
 opened inside EarthCiv in its bar, an EarthCiv edition at the end of its top bar's first row. A phone's bar has no
 room for them: there a map is rated on its card.
 
-A map can be rated when it can be opened: an EarthCiv edition, or a community map with a site. A map that is source
-code only cannot, and neither can a link a visitor added for themselves.
+A map can be rated here when it opens here: an EarthCiv edition, or a community map shown inside EarthCiv. A map
+that opens only in a new tab cannot, nor can a map that is source code only, nor a link a visitor added for
+themselves. Every listed map is meant to open inside EarthCiv ([Add your map](../README.md#add-your-map)), and the
+stars are part of that visit. A map that stops opening inside keeps its ratings in the database, but they are not
+shown or counted anywhere on the site, and they come back if it opens inside again.
 
 There is no sign-in. One network counts once per map, which is close to, but not the same as, one person
 ([What is stored](#what-is-stored)).
@@ -20,6 +23,7 @@ There is no sign-in. One network counts once per map, which is close to, but not
 | `functions/data/ratings.json.js` | A Cloudflare Pages Function that answers at the same address, `/data/ratings.json`, from a D1 database. |
 | `web/js/ext/ports/ratings.js` | The world view's side: reads the ratings, draws the stars, sends a visitor's rating. |
 | `web/js/ext/ports/rankingsRatings.js` | World Rankings' Ratings tab: the maps in order of their ratings ([below](#the-ratings-tab-of-world-rankings)). |
+| `web/js/ext/ports/makers.js` | `rankCountryPorts`: a country's maps in order, the best rated of each kind first ([below](#a-countrys-maps)). |
 
 On a host with no Function (any static host, `python -m pipeline serve`), the browser gets the static file, and the
 world view shows no stars. The Function also hands a request to that file while it has no database. So a copy of
@@ -37,7 +41,8 @@ POST /data/ratings.json     {"port": "<map id>", "stars": 4}        ("stars": 0 
 
 `"open"` says whether ratings can be given; when it is `false`, `"reason"` says why
 ([Setting it up](#setting-it-up) lists the reasons). The map ids are those of `web/data/ports.json`, which the
-Function reads from the deployed site to decide what can be rated. `"changed"` is `false` when the request stored
+Function reads from the deployed site to decide what can be rated, and `"ratings"` lists only maps that can be.
+`"changed"` is `false` when the request stored
 nothing: the rating was already that, or there was no rating from this network to take back. A refused POST answers
 `{"ok": false, "error": "<reason>"}` with status 400 (not a rating), 403 (sent from another site), 404 (not a map
 that can be rated), 413, 415, 429 (changed too often today) or 503 (closed, or the database failed).
@@ -54,9 +59,9 @@ which ranks the maps themselves by their ratings, each beside its maker (`#ranki
 browser from the same totals as the stars, so it needs nothing more from the server, and it follows a rating as
 soon as it is given.
 
-- **Which maps are listed.** Every map that can be rated: an EarthCiv edition or a community map with a site,
-  whether it is of one country, of a part of one, or of several. In the catalog of 2026-11-27 that is 60 of the 73
-  maps; the other 13 are source code only.
+- **Which maps are listed.** Every map that can be rated: an EarthCiv edition or a community map that opens inside
+  EarthCiv, whether it is of one country, of a part of one, or of several. In the catalog of 2026-11-28 that is 60
+  of the 75 maps: of the other 15, 12 are source code only and 3 open only in a new tab.
 - **A map's score** starts in the middle of the scale, at 3 of 5, and its ratings pull it from there: with `n`
   ratings whose stars add up to `sum`, it is `(3 × 3 + sum) / (3 + n)`, rounded to two decimals. That is the average
   of the ratings, counted as if the map also had three ratings of 3 stars.
@@ -95,6 +100,31 @@ scores and does not ask for ratings.
 the people who chose to rate, and while a map has few ratings, a few more can move it a long way. Each row
 therefore shows the number of ratings behind its score.
 
+## A country's maps
+
+A country's card lists every map of it, and its big button opens the first one, as a double-click on the country
+does. The ratings decide which of a country's community maps that is. The order, from `rankCountryPorts` in
+`web/js/ext/ports/makers.js`:
+
+1. **What kind of map it is.** EarthCiv editions, then links the visitor added, then community maps that open
+   inside EarthCiv, then those that open only in a new tab, then source code. An EarthCiv edition therefore stays
+   first, whatever its rating.
+2. **What it covers.** A map of the country alone, then a map of several countries, then a map of a part of the
+   country. A map of all of Europe does not come before a map of France, however well it is rated.
+3. **The visitors' score**, as [the Ratings tab](#the-ratings-tab-of-world-rankings) gives it, from a map's first
+   rating. A map nobody has rated counts as 3.00, where every map's score starts: a map rated above that comes before
+   it, and one rated below that after it. So of two maps of the same kind and cover, the one placed higher in the
+   Ratings tab comes first.
+4. **Where the score does not decide:** the map with more ratings, then the one whose repository has more GitHub
+   stars, then the catalog's order.
+
+The card puts its maps in order when it is drawn. If the ratings arrive after that, it is drawn again once, in
+their order. A rating given while the card is open moves none of its maps, since the next map would slide under the
+visitor's pointer; the new order shows the next time the card is drawn.
+
+While maps have few ratings, one rating decides: a single rating of 5 stars puts a map ahead of the maps nobody has
+rated, and a single rating of 1 star puts it behind them.
+
 ## What is stored
 
 - **In the database:** the map's id, a key that stands for the visitor's network, the stars, when the rating was
@@ -122,7 +152,7 @@ Three things follow from keying a rating by network:
   stay), so that site cannot cover the frame and steer clicks onto them.
 - One rating per map from each network, changed at most 10 times in one UTC day. The answer to a change says
   whether it was stored, also when several arrive at once.
-- Only maps in the catalog that can be opened. The request can be at most 512 bytes.
+- Only maps in the catalog that open inside EarthCiv. The request can be at most 512 bytes.
 
 With no sign-in, these stop accidents and casual ballot-stuffing. They do not stop someone who has many addresses,
 and that takes little: a home IPv6 connection is often given hundreds of /64 networks, and a VPN or a phone hands
@@ -168,7 +198,7 @@ answers `"open": false`, its `"reason"` says what is missing:
 
 | `"reason"` | What it means |
 | --- | --- |
-| `"static"` | The static file answered. No database is bound (the `[[d1_databases]]` block), or the Function was not uploaded (the deploy was not run in the project's root folder). |
+| `"static"` | The static file answered. The Function was not uploaded, the database was unavailable, or the Function did not have a usable map catalog to check rating eligibility. |
 | `"no_secret"` | The Function and its database are there, but `RATINGS_SALT` is not set, or was set after the last deployment. Set it and deploy again. |
 | `"closed"` | `RATINGS_CLOSED` is set ([Looking after it](#looking-after-it)). |
 
@@ -239,3 +269,4 @@ are gone. The database keeps what it has until it is deleted.
 `tests/test_ratings.py` checks the files and settings, and runs `tests/js/ratings.test.mjs` when it finds Node 22.13
 or newer: the Function against a real SQLite database, and the page's rules against the Function.
 `tests/test_world_rankings.py` runs `tests/js/rankingsRatings.test.mjs`, the Ratings tab's rules and its screen.
+`tests/test_makers.py` runs `tests/js/makers.test.mjs`, which has the order of a country's maps.

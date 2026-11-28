@@ -2,8 +2,8 @@
 // star ratings they give (./ratings.js). The other tabs rank the countries on the World Bank's figures
 // (./rankings.js); this one ranks the maps, each beside its maker. The screen is ./rankingsView.js.
 //
-//   * Every map that can be rated is listed (an EarthCiv edition, or a community map with a site), whether it is of
-//     one country, of a part of one, or of several.
+//   * Every map that can be rated is listed (an EarthCiv edition, or a community map that opens inside EarthCiv),
+//     whether it is of one country, of a part of one, or of several.
 //   * A map's score starts in the middle of the scale, at 3 of 5, and its ratings pull it from there: it is their
 //     average, counted as if the map also had three ratings of 3 stars (scoreOf). One five-star rating makes 3.50,
 //     ten make 4.54 and a hundred 4.94. So a map is ranked from its first rating, a single rating does not outrank
@@ -57,6 +57,17 @@ export function scoreOf(n, sum) {
   return Math.round(((START_RATINGS * START + sum) / (START_RATINGS + n)) * 100) / 100;
 }
 
+/**
+ * A map's ratings as they are counted, from what is known of them ({n, sum}, or nothing): a whole number of ratings
+ * `n`, and a sum of stars `sum` that so many ratings of one to five stars could add up to. The tab counts them so,
+ * and so does the order of a country's maps (./makers.js rankCountryPorts).
+ */
+export function countedRating(r) {
+  const n = Number.isFinite(r?.n) && r.n > 0 ? Math.floor(r.n) : 0;
+  // A sum that no n ratings of one to five stars could add up to is brought back within them.
+  return { n, sum: n ? Math.min(n * SCALE, Math.max(n, Number(r.sum) || 0)) : 0 };
+}
+
 /** A score as the screen writes it: always with its two decimals ("4.50"). */
 export function formatScore(score) {
   return Number.isFinite(score) ? score.toFixed(2) : "–";
@@ -77,10 +88,7 @@ export function tallyRatings(ports, ratingOf = () => null, { day = 0 } = {}) {
   const count = listed.length || 1;
   const shift = (((Math.floor(Number(day)) || 0) % count) + count) % count;
   const all = listed.map((port, index) => {
-    const r = ratingOf(port.id) || {};
-    const n = Number.isFinite(r.n) && r.n > 0 ? Math.floor(r.n) : 0;
-    // A sum that no n ratings of one to five stars could add up to is brought back within them.
-    const sum = n ? Math.min(n * SCALE, Math.max(n, Number(r.sum) || 0)) : 0;
+    const { n, sum } = countedRating(ratingOf(port.id));
     return { port, n, sum, average: n ? sum / n : null, score: scoreOf(n, sum), rank: null, tied: false, turn: (index - shift + count) % count };
   });
   const byTurn = (a, b) => a.turn - b.turn;
