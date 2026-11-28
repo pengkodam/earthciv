@@ -46,3 +46,31 @@ test("the sampled point test sees a banner under any part of a badge", () => {
   assert.equal(blocked({ x: 280, y: 280, w: 30, h: 18 }), true); // only its corner meets the banner
   assert.equal(blocked({ x: 430, y: 290, w: 30, h: 18 }), false);
 });
+
+const PIP = { w: 9, h: 9 };
+const withPip = (it) => ({ ...it, pip: PIP });
+
+test("at a crowded zoom every district keeps a mark: badges where they fit, dots where they don't", () => {
+  // Twenty districts within a few px of each other, as the Klang Valley is at the overview zoom.
+  const items = Array.from({ length: 20 }, (_, i) => withPip(badge(`D${i}`, 200 + (i % 5) * 4, 200 + Math.floor(i / 5) * 4)));
+  const out = placeBadges(items, () => false, VIEW);
+  assert.equal(out.length, 20);
+  const full = out.filter((b) => !b.pip), dots = out.filter((b) => b.pip);
+  assert.ok(full.length > 0 && dots.length > 0, `${full.length} badges, ${dots.length} dots`);
+  for (let i = 0; i < full.length; i++) for (let j = i + 1; j < full.length; j++) assert.equal(meets(full[i], full[j]), false);
+  for (const d of dots) assert.equal([d.w, d.h].join(), "9,9");
+});
+
+test("a dot never takes the room a later district's full badge needed", () => {
+  // A is boxed in by banners all round, so it gets a dot; B, listed later, still gets its full badge on its own hex.
+  const blocked = (r) => r.x < 160;
+  const out = placeBadges([withPip(badge("A", 100, 100)), withPip(badge("B", 300, 100))], blocked, VIEW);
+  const b = out.find((x) => x.id === "B");
+  assert.deepEqual([b.pip, b.moved], [false, false]);
+  assert.equal(out.find((x) => x.id === "A").pip, true);
+});
+
+test("with nowhere free at all, a district's dot still goes on its hex", () => {
+  const [d] = placeBadges([withPip(badge("A", 400, 300))], () => true, VIEW);
+  assert.deepEqual([d.pip, d.forced, d.x + d.w / 2, d.y + d.h / 2], [true, true, 400, 300]);
+});

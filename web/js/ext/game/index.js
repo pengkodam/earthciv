@@ -103,6 +103,7 @@ export async function install(app) {
   }
 
   const BADGE = { park: "🏭", university: "🎓", defences: "🌊" };
+  const PIP = { w: 9, h: 9 }; // the dot drawn instead of a badge that fits nowhere
   app.registerOverlay({
     id: "game-floods", z: 20, space: "world",
     draw(ctx) {
@@ -128,7 +129,7 @@ export async function install(app) {
         if (sx < -80 || sy < -60 || sx > cam.w + 80 || sy > cam.h + 60) continue;
         const parts = Object.keys(BADGE).map((t) => [t, d.buildings.filter((b) => b.type === t).length]).filter(([, n]) => n);
         const text = parts.map(([t, n]) => `${BADGE[t]}${n > 1 ? n : ""}`).join(" ");
-        items.push({ id: d.id, x: sx, y: sy, w: ctx.measureText(text).width + 8, h: 18, text, gdp: d.gdp });
+        items.push({ id: d.id, x: sx, y: sy, w: ctx.measureText(text).width + 8, h: 18, text, gdp: d.gdp, pip: PIP });
       }
       // The selected district's badge first, then the biggest economies.
       items.sort((a, b) => (b.id === selected) - (a.id === selected) || b.gdp - a.gdp);
@@ -147,6 +148,18 @@ export async function install(app) {
           ctx.beginPath();
           ctx.arc(b.ax, b.ay, 2.5, 0, Math.PI * 2);
           ctx.fill();
+        }
+        if (b.pip) {
+          // No room for the full badge (districts crowd at the overview zoom): a gold dot says something is built
+          // here; zoom in or pick the district to see what.
+          ctx.fillStyle = "rgba(236, 208, 142, 0.95)";
+          ctx.strokeStyle = "rgba(12, 18, 26, 0.9)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(b.x + b.w / 2, b.y + b.h / 2, b.w / 2 - 1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          continue;
         }
         ctx.fillStyle = "rgba(12, 18, 26, 0.85)";
         ctx.strokeStyle = "rgba(236, 208, 142, 0.9)";
