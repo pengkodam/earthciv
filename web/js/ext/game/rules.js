@@ -143,11 +143,24 @@ export function score(game) {
   return { total, gdpIndex, scienceIndex, fairness, floodPenalty };
 }
 
-export function verdict(game) {
+// Plays the same seed to the same year with nothing built: what the player is measured against, so the verdict
+// judges what they changed, not the trends they inherited. The floods fall in the same years.
+export function baseline(fresh, year) {
+  let g = fresh;
+  while (!g.over && g.year < year) g = endTurn(g).game;
+  if (!g.over && year >= CONFIG.endYear) g = endTurn(g).game;
+  return g;
+}
+
+// One line on what the player changed, against `base` (the same game with nothing built, from baseline()).
+export function verdict(game, base = null) {
   const sc = score(game);
   if (game.built === 0) return "Caretaker: the economy grew on its own";
-  if (sc.floodPenalty > 5) return "Washed out: the rain won";
-  if (sc.fairness < 0.97) return "Built where it already rained money";
-  if (sc.fairness > 1.03) return "Lifted the states that needed it";
+  const b = base ? score(base) : { fairness: sc.fairness, floodPenalty: sc.floodPenalty, gdpIndex: sc.gdpIndex };
+  if (sc.floodPenalty > 5 && sc.floodPenalty >= b.floodPenalty) return "Washed out: the rain won";
+  if (sc.fairness - b.fairness > 0.01) return "Lifted the states that needed it";
+  if (sc.fairness - b.fairness < -0.01) return "Built where it already rained money";
+  if (b.floodPenalty - sc.floodPenalty > 0.5) return "Kept the water out";
+  if (sc.gdpIndex - b.gdpIndex > 0.02) return "Growth engine";
   return "Steady hand";
 }

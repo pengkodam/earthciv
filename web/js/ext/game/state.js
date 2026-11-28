@@ -48,7 +48,7 @@ function floodOdds(disasters, states, gdpByState) {
     const floodYears = shares.filter((x) => x > CONFIG.floodYearShare);
     const chance = shares.length ? floodYears.length / shares.length : 0;
     out[abbr] = {
-      name: s.abbr === abbr ? s.name : abbr,
+      name: abbr === "KUL" ? MERGED_NAME["1401"] : s.name,
       chance: Math.min(hi, Math.max(lo, chance)),
       // Damage of a flood year as a share of state GDP; a state with no flood year in the data uses its worst year.
       damage: floodYears.length
@@ -91,6 +91,7 @@ export function newGame({ counties, states, lenses, disasters }, seed = 1) {
   const districts = Object.values(byId);
   for (const d of districts) {
     if (!(d.gdp > 0 && d.pop > 0)) throw new Error(`district ${d.id} has no GDP or residents`);
+    d.start = { pop: d.pop, gdp: d.gdp }; // for the "since 2026" lens
   }
   const gdpByState = {};
   for (const d of districts) gdpByState[d.state] = (gdpByState[d.state] || 0) + d.gdp;

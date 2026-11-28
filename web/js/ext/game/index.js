@@ -4,6 +4,7 @@
 
 import { declares } from "../../app/edition.js";
 import { createSession } from "./session.js";
+import { score as scoreOf } from "./rules.js";
 import { injectCss, render } from "./ui.js";
 
 export async function install(app) {
@@ -17,10 +18,12 @@ export async function install(app) {
   let confirmNew = false;
   let dock = null;
   let cellsOf = null; // game district id -> Set of cells
+  let countiesDoc = null;
 
   async function ready() {
     if (session) return session;
     const [counties, disasters] = await Promise.all([app.loadCounties(), app.loadData("disasters")]);
+    countiesDoc = counties;
     let storage = null;
     try { storage = window.localStorage; } catch { /* storage blocked: play without saving */ }
     session = createSession({
@@ -63,6 +66,130 @@ export async function install(app) {
     draw();
   }
 
+  // --- map: flooded districts (world space) and building badges (screen space) -------------------------------------
+  let floodPath = null; // Path2D of the last turn's flooded districts' hexes
+  function setFloods(rep) {
+    floodPath = null;
+    const hit = (rep?.floods || []).flatMap((f) => f.districts.filter((x) => x.loss > 0).map((x) => x.id));
+    if (!hit.length) return;
+    const grid = app.w.grid;
+    const p = new Path2D();
+    for (const id of hit) {
+      for (const i of districtCells(id)) {
+        const x = grid.cx(i), y = grid.cy(i);
+        p.moveTo(x + grid.corners[0][0], y + grid.corners[0][1]);
+        for (let k = 1; k < 6; k++) p.lineTo(x + grid.corners[k][0], y + grid.corners[k][1]);
+        p.closePath();
+      }
+    }
+    floodPath = p;
+  }
+
+  let anchors = null; // game district id -> the hex its badge sits on
+  function anchorOf(id) {
+    if (!anchors) {
+      anchors = new Map();
+      const cols = countiesDoc.columns;
+      const [g, c] = [cols.indexOf("geoid"), cols.indexOf("cell")];
+      const cellByGeoid = new Map(countiesDoc.rows.map((r) => [r[g], r[c]]));
+      for (const d of session.game.districts) {
+        let cell = d.geoids.map((x) => cellByGeoid.get(x)).find((x) => x != null);
+        if (cell == null) cell = districtCells(d.id).values().next().value; // a district without a centre hex
+        if (cell != null) anchors.set(d.id, cell);
+      }
+    }
+    return anchors.get(id);
+  }
+
+  const BADGE = { park: "🏭", university: "🎓", defences: "🌊" };
+  app.registerOverlay({
+    id: "game-floods", z: 20, space: "world",
+    draw(ctx) {
+      if (app.mode !== "game" || !floodPath) return;
+      ctx.fillStyle = "rgba(40, 130, 255, 0.55)";
+      ctx.fill(floodPath);
+    },
+  });
+  app.registerOverlay({
+    id: "game-buildings", z: 120, space: "screen",
+    draw(ctx, cam) {
+      if (app.mode !== "game" || !session?.game) return;
+      const grid = app.w.grid;
+      ctx.font = "12px system-ui, sans-serif";
+      ctx.textBaseline = "middle";
+      for (const d of session.game.districts) {
+        if (!d.buildings.length) continue;
+        const cell = anchorOf(d.id);
+        if (cell == null) continue;
+        const [sx, sy] = cam.toScreen(grid.cx(cell), grid.cy(cell));
+        if (sx < -40 || sy < -20 || sx > cam.w + 40 || sy > cam.h + 20) continue;
+        const parts = Object.keys(BADGE).map((t) => [t, d.buildings.filter((b) => b.type === t).length]).filter(([, n]) => n);
+        const text = parts.map(([t, n]) => `${BADGE[t]}${n > 1 ? n : ""}`).join(" ");
+        const w = ctx.measureText(text).width + 8;
+        ctx.fillStyle = "rgba(12, 18, 26, 0.85)";
+        ctx.strokeStyle = "rgba(236, 208, 142, 0.9)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(sx - w / 2, sy - 9, w, 18, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#efe4c6";
+        ctx.fillText(text, sx - w / 2 + 4, sy + 1);
+      }
+    },
+  });
+
+  // --- game lenses: the map's lens colouring, from the game's own numbers -------------------------------------------
+  const LENSES = {
+    "game-gdppc": { name: "GDP per resident", template: "gdp_pc", unit: "RM per resident (game)",
+      value: (d) => d.gdp / d.pop,
+      description: "Each district's GDP per resident in the game's current year." },
+    "game-growth": { name: "Growth since 2026", template: "growth", unit: "change in GDP per resident since 2026",
+      value: (d) => (d.start ? d.gdp / d.pop / (d.start.gdp / d.start.pop) - 1 : null), format: "pct",
+      description: "Change in each district's GDP per resident since the game began." },
+    "game-trees": { name: "Tree cover", template: "forest", perCell: true,
+      description: "The map's tree cover, less 2% of the district's land for each industrial park built there." },
+  };
+  let lensId = null;
+
+  function lensFor(id) {
+    const spec = LENSES[id];
+    const base = app.lensById.get(spec.template);
+    const values = new Array(app.w.raw.county.length).fill(null);
+    const perDistrict = [];
+    for (const d of session.game.districts) {
+      const cells = districtCells(d.id);
+      if (spec.perCell) {
+        for (const i of cells) {
+          const v = base.values[i];
+          values[i] = v == null ? null : Math.max(0, v - d.treeLoss);
+        }
+        continue;
+      }
+      const v = spec.value(d);
+      if (v == null) continue;
+      perDistrict.push(v);
+      for (const i of cells) values[i] = v;
+    }
+    let domain = base.domain;
+    if (perDistrict.length) {
+      const s = [...perDistrict].sort((a, b) => a - b);
+      domain = [s[Math.floor(s.length * 0.02)], s[Math.ceil(s.length * 0.98) - 1]];
+      if (!(domain[1] > domain[0])) domain = [domain[0] - 0.01, domain[0] + 0.01];
+    }
+    return {
+      ...base, id, group: base.group, name: `${spec.name} (game)`, unit: spec.unit || base.unit,
+      format: spec.format || base.format, scale: spec.perCell ? base.scale : "linear",
+      description: spec.description, domain, values,
+    };
+  }
+
+  function showLens(id) {
+    lensId = id && LENSES[id] ? id : null;
+    app.setLens(lensId ? lensFor(lensId) : null);
+    draw();
+  }
+
   const stateNames = Object.fromEntries((app.data.states || []).map((s) => [s.abbr, s.name]));
   stateNames.KUL = "Kuala Lumpur & Putrajaya";
 
@@ -75,6 +202,9 @@ export async function install(app) {
       report,
       score: session.score(),
       verdict: session.verdict(),
+      base: game.over ? scoreOf(session.baseline()) : null,
+      lensId,
+      lenses: Object.entries(LENSES).map(([id, l]) => ({ id, name: l.name })),
       canBuild: session.canBuild,
       stateName: (abbr) => stateNames[abbr] || abbr,
       confirmNew,
@@ -85,11 +215,19 @@ export async function install(app) {
     const b = e.target.closest("button");
     if (!b || !session) return;
     if (b.dataset.act !== "new") confirmNew = false;
+    if (b.dataset.lens != null) {
+      showLens(b.dataset.lens === lensId ? null : b.dataset.lens);
+      return;
+    }
     if (b.dataset.build) {
       const r = session.build(selected, b.dataset.build);
       if (!r.ok) app.ui.toast?.(r.reason);
+      app.requestDraw();
     } else if (b.dataset.act === "end") {
       report = session.endTurn();
+      setFloods(report);
+      if (lensId) app.setLens(lensFor(lensId));
+      app.requestDraw();
     } else if (b.dataset.act === "close") {
       app.setMode(null);
       return;
@@ -101,7 +239,8 @@ export async function install(app) {
         session.clear();
         session.start();
         report = null;
-        cellsOf = null;
+        setFloods(null);
+        if (lensId) app.setLens(lensFor(lensId));
         select(null);
       }
     }
@@ -131,11 +270,17 @@ export async function install(app) {
       draw();
     },
     exit() {
+      if (lensId) { lensId = null; app.setLens(null); }
       dock?.removeEventListener("click", onClick);
       dock = null;
       app.setHighlight(null);
       app.ui.undock("right");
     },
+  });
+
+  // Picking another lens from the map's own lens dock replaces the game's.
+  app.on("lens", (lens) => {
+    if (lensId && lens?.id !== lensId) { lensId = null; draw(); }
   });
 
   app.on("mapclick", (ev) => {

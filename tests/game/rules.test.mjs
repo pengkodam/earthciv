@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CONFIG, newGame, serialise, load } from "../../web/js/ext/game/state.js";
-import { build, buildingBonus, canBuild, damping, endTurn, floodsFor, rngFor, score, verdict }
+import { baseline, build, buildingBonus, canBuild, damping, endTurn, floodsFor, rngFor, score, verdict }
   from "../../web/js/ext/game/rules.js";
 
 const read = (f) => JSON.parse(readFileSync(new URL(`../../web/data/my/${f}.json`, import.meta.url), "utf8"));
@@ -194,4 +194,25 @@ test("save, load and continue gives the same game", () => {
   const resumed = play(load(serialise(mid)), 9).game;
   assert.equal(serialise(resumed), serialise(straight));
   assert.throws(() => load("{}"), /not a saved game/);
+});
+
+test("the no-build baseline has the same floods, and the verdict judges what the player changed", () => {
+  const fresh = newGame(DATA, 13);
+  const base = baseline(fresh, Infinity);
+  assert.equal(base.over, true);
+  assert.equal(base.built, 0);
+  // One park changes little: the verdict must not blame the player for the trends.
+  let g = build(fresh, "1001", "park").game;
+  while (!g.over) g = endTurn(g).game;
+  const floodYears = (x) => x.history.map((h) => h.floodLoss > 0);
+  assert.deepEqual(floodYears(g), floodYears(base));
+  assert.equal(verdict(g, base), "Steady hand");
+  assert.equal(verdict(base, base), "Caretaker: the economy grew on its own");
+  // Partway through, the baseline stops at the same year.
+  const mid = play(newGame(DATA, 13), 4).game;
+  assert.equal(baseline(newGame(DATA, 13), mid.year).year, mid.year);
+});
+
+test("Kuala Lumpur's floods carry the merged district's name", () => {
+  assert.equal(newGame(DATA, 1).floods.KUL.name, "Kuala Lumpur & Putrajaya");
 });

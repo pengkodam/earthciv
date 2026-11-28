@@ -3,12 +3,13 @@
 // node can drive it; the interface listens with on().
 
 import { load, newGame, serialise } from "./state.js";
-import { build as buildRule, canBuild, endTurn as endTurnRule, score, verdict } from "./rules.js";
+import { baseline, build as buildRule, canBuild, endTurn as endTurnRule, score, verdict } from "./rules.js";
 
 export const SAVE_KEY = "myciv-game-v1";
 
 export function createSession({ data, storage = null, key = SAVE_KEY }) {
   let game = null;
+  let baseKey = null, baseGame = null;
   const listeners = new Set();
   const emit = (event, detail) => { for (const fn of listeners) fn(event, detail, game); };
 
@@ -31,7 +32,7 @@ export function createSession({ data, storage = null, key = SAVE_KEY }) {
     }
   };
 
-  return {
+  const api = {
     get game() { return game; },
     hasSave: () => read() !== null,
 
@@ -75,16 +76,27 @@ export function createSession({ data, storage = null, key = SAVE_KEY }) {
       game = r.game;
       save();
       emit("turn", r.report);
-      if (game.over) emit("over", { score: score(game), verdict: verdict(game) });
+      if (game.over) emit("over", { score: score(game), verdict: api.verdict() });
       return r.report;
     },
 
     score: () => (game ? score(game) : null),
-    verdict: () => (game?.over ? verdict(game) : null),
+    // The same game with nothing built, played to the same point (cached per seed and year).
+    baseline() {
+      if (!game) return null;
+      const k = `${game.seed}:${game.year}:${game.over}`;
+      if (baseKey !== k) {
+        baseKey = k;
+        baseGame = baseline(newGame(data, game.seed), game.over ? Infinity : game.year);
+      }
+      return baseGame;
+    },
+    verdict: () => (game?.over ? verdict(game, api.baseline()) : null),
 
     on(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
   };
+  return api;
 }

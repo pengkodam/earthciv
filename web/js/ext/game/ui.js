@@ -48,6 +48,18 @@ export function injectCss() {
 .game-foot { display: flex; gap: 8px; align-items: center; color: var(--ink-dim); font-size: 11.5px; }
 .game-foot .sp { flex: 1; }
 .game-hint { color: var(--ink-dim); font-style: italic; }
+.game .muted { color: var(--ink-dim); font-size: 11.5px; }
+.game-lenses { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.game-lenses span { color: var(--ink-dim); font-size: 11.5px; margin-right: 2px; }
+.game-lenses .game-btn { padding: 3px 8px; font-size: 12px; }
+.game-btn.on { border-color: var(--gold-bright); color: var(--gold-bright); background: #3b2e14; }
+.game-ending p { margin: 6px 0; }
+.game-ending table { width: 100%; border-collapse: collapse; margin: 6px 0; }
+.game-ending th, .game-ending td { padding: 4px 6px; text-align: right; border-bottom: 1px solid rgba(255,255,255,.07); }
+.game-ending th:first-child { text-align: left; font-weight: normal; color: var(--ink-dim); }
+.game-ending thead th { color: var(--ink-dim); font-weight: normal; font-size: 11.5px; }
+.game-ending td.up { color: #9fe3a0; }
+.game-ending td.down { color: #f0a08a; }
 `;
   document.head.appendChild(s);
 }
@@ -91,13 +103,15 @@ function report(v) {
     ? r.floods.map((f) => `<li>🌊 Floods in ${esc(f.name)}: ${bn(f.loss)} lost${
       f.districts.some((x) => x.saved > 0) ? `, defences saved ${bn(f.districts.reduce((a, x) => a + x.saved, 0))}` : ""}</li>`).join("")
     : "<li>No major floods.</li>";
+  const shaded = r.floods.length ? `<li class="muted">Flooded districts are shaded blue on the map.</li>` : "";
   const online = r.online.length ? `<li>${r.online.length} new building${r.online.length > 1 ? "s" : ""} came online.</li>` : "";
   return `<div class="game-box game-report">
     <h3>${r.year} in review</h3>
     <ul>
       <li>GDP ${pct(r.gdpChange)}, GDP per resident ${pct(r.perResChange)}.</li>
       ${floods}
-      ${r.repairs > 0 ? `<li>Repairs cost the treasury ${money(r.repairs)}.</li>` : ""}
+      ${shaded}
+      ${r.repairs > 0 ? `<li>Repairs cost the treasury ${bn(r.repairs * 1e9)}.</li>` : ""}
       ${online}
       ${r.science ? `<li>Universities added ${r.science} Science.</li>` : ""}
       ${r.income != null ? `<li>Budget for ${r.year + 1}: ${money(r.income)}.</li>` : ""}
@@ -106,12 +120,38 @@ function report(v) {
 }
 
 function ending(v) {
-  const s = v.score;
-  return `<div class="game-box">
+  const s = v.score, b = v.base;
+  const row = (label, you, base, fmt, better = 1) => {
+    const d = (you - base) * better;
+    const cls = fmt(you) === fmt(base) ? "" : d > 0 ? "up" : "down";
+    return `<tr><th>${label}</th><td class="${cls}">${fmt(you)}</td><td>${fmt(base)}</td></tr>`;
+  };
+  const x = (n) => `×${n.toFixed(2)}`;
+  return `<div class="game-box game-ending">
     <h3>2040: the verdict</h3>
     <div class="game-verdict">${esc(v.verdict)}</div>
-    <div>Final score <b>${s.total.toFixed(0)}</b>: GDP per resident ×${s.gdpIndex.toFixed(2)}, Science ${v.game.science},
-      fairness ${s.fairness.toFixed(2)}, flood losses −${s.floodPenalty.toFixed(1)}.</div>
+    <p>${v.game.built} building${v.game.built === 1 ? "" : "s"} paid for. Compared with the same fifteen years
+      (the same floods) with nothing built:</p>
+    <table>
+      <thead><tr><th></th><th>You</th><th>Nothing built</th></tr></thead>
+      <tbody>
+        ${row("GDP per resident", s.gdpIndex, b.gdpIndex, x)}
+        ${row("Science", s.scienceIndex * CONFIG.score.scienceRef, b.scienceIndex * CONFIG.score.scienceRef, (n) => n.toFixed(0))}
+        ${row("Fairness", s.fairness, b.fairness, (n) => n.toFixed(2))}
+        ${row("Flood losses", s.floodPenalty, b.floodPenalty, (n) => `−${n.toFixed(1)}`, -1)}
+        ${row("<b>Score</b>", s.total, b.total, (n) => `<b>${n.toFixed(0)}</b>`)}
+      </tbody>
+    </table>
+    <p class="muted">GDP per resident is against 2026. Fairness is how the five poorest states' GDP per resident grew,
+      against the nation's (above 1: they caught up).</p>
+  </div>`;
+}
+
+function lenses(v) {
+  return `<div class="game-lenses" role="group" aria-label="Colour the map by">
+    <span>Map:</span>
+    ${v.lenses.map((l) => `<button type="button" class="game-btn${l.id === v.lensId ? " on" : ""}" data-lens="${l.id}"
+      aria-pressed="${l.id === v.lensId}">${esc(l.name)}</button>`).join("")}
   </div>`;
 }
 
@@ -127,6 +167,7 @@ export function render(el, v) {
     </div>
     ${stats(v)}
     ${g.over ? ending(v) : `<button type="button" class="game-btn game-end" data-act="end">End ${g.year} ▸</button>`}
+    ${lenses(v)}
     ${district(v)}
     ${report(v)}
     <div class="game-foot">
