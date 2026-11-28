@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CONFIG, newGame, serialise, load } from "../../web/js/ext/game/state.js";
+import { CONFIG, income, newGame, serialise, load } from "../../web/js/ext/game/state.js";
 import { baseline, build, buildingBonus, canBuild, damping, endTurn, floodsFor, rngFor, score, verdict }
   from "../../web/js/ext/game/rules.js";
 
@@ -148,6 +148,7 @@ test("flood defences halve a district's share of the damage", () => {
   const defended = floodsFor(g, g.year + 1, rng)[0].districts;
   assert.ok(Math.abs(defended[1].loss - plain[1].loss / 2) < 1e-6);
   assert.equal(defended[0].loss, plain[0].loss);
+  g = { ...g, treasury: 0 }; // nothing left to lapse, so the difference is repairs and the smaller budget alone
   const flooded = play(g, 1).game;
   const dry = play({ ...g, floods: { S: { ...g.floods.S, chance: 0 } } }, 1).game;
   const repairs = flooded.floodLoss * CONFIG.treasuryRepairShare / 1e9;
@@ -219,4 +220,18 @@ test("the no-build baseline has the same floods, and the verdict judges what the
 
 test("Kuala Lumpur's floods carry the merged district's name", () => {
   assert.equal(newGame(DATA, 1).floods.KUL.name, "Kuala Lumpur & Putrajaya");
+});
+
+test("unspent money above a year's income lapses at year end", () => {
+  let g = newGame(DATA, 1);
+  const reports = [];
+  while (!g.over) { const r = endTurn(g); reports.push(r.report); g = r.game; } // builds nothing
+  const yearly = income(g);
+  // Before the cap a game that stopped building ended with RM 370-450 bn; now at most two years' income.
+  assert.ok(g.treasury <= (CONFIG.carryOver + 1) * yearly, `RM ${g.treasury} bn left`);
+  assert.ok(reports.some((r) => r.lapsed > 0), "something lapsed");
+  // A turn whose money is all spent loses nothing.
+  let spent = newGame(DATA, 1);
+  spent = { ...spent, treasury: 0 };
+  assert.equal(endTurn(spent).report.lapsed, 0);
 });

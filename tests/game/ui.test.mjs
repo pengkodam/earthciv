@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CONFIG, newGame } from "../../web/js/ext/game/state.js";
 import { build, canBuild, damping, floodsFor, score } from "../../web/js/ext/game/rules.js";
-import { effect, fillCount, render } from "../../web/js/ext/game/ui.js";
+import { carryNote, effect, fillCount, render } from "../../web/js/ext/game/ui.js";
 
 const read = (f) => JSON.parse(readFileSync(new URL(`../../web/data/my/${f}.json`, import.meta.url), "utf8"));
 const DATA = Object.fromEntries(["counties", "states", "lenses", "disasters"].map((f) => [f, read(f)]));
@@ -73,4 +73,12 @@ test("one click can fill a district's row: as many as the cap and the treasury a
   g = { ...g, treasury: park.cost * 1.5 };
   assert.equal(fillCount(g, g.districts.find((x) => x.id === d.id), "park"), 1);
   assert.doesNotMatch(row(g), /data-build="park" data-n=/);
+});
+
+test("the note under End turn says how much carries over and warns when more would lapse", () => {
+  const g = newGame(DATA, 1);
+  assert.match(carryNote(g), /^<p class="game-carry muted">Up to RM [\d.]+ bn carries into 2027; the rest\s+lapses\.<\/p>$/);
+  const rich = { ...g, treasury: g.treasury + 10 };
+  assert.match(carryNote(rich), /class="game-carry warn".*Spend RM 10\.0 bn more or lose it\./s);
+  assert.equal(carryNote({ ...g, year: CONFIG.endYear }), "");
 });

@@ -1,7 +1,7 @@
 // The game's panel: year, treasury, Science and score, the selected district's Build row, End turn, the last turn's
 // report and the 2040 verdict. render(el, view) draws it from plain values; actions come back through view.on*.
 
-import { CONFIG } from "./state.js";
+import { CONFIG, income } from "./state.js";
 import { damping } from "./rules.js";
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -69,6 +69,8 @@ export function injectCss() {
 .game-verdict { font-family: var(--serif); font-size: 18px; color: var(--gold-bright); margin: 4px 0; }
 .game-foot { display: flex; gap: 8px; align-items: center; color: var(--ink-dim); font-size: 11.5px; }
 .game-foot .sp { flex: 1; }
+.game-carry { margin: 4px 0 0; font-size: 11.5px; }
+.game-carry.warn { color: var(--gold-bright); }
 .game-hint { color: var(--ink-dim); font-style: italic; }
 .game .muted { color: var(--ink-dim); font-size: 11.5px; }
 .game-lenses { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
@@ -93,6 +95,16 @@ function stats(v) {
     <div><span>Science</span><b>${g.science}</b></div>
     <div><span>Score</span><b>${v.score.total.toFixed(0)}</b></div>
   </div>`;
+}
+
+// Under End turn: how much may carry into next year. Repairs aren't known until the year ends, so this states the cap
+// and what is over it now, not the exact amount that will lapse.
+export function carryNote(g) {
+  if (g.year >= CONFIG.endYear) return ""; // the last year: nothing carries anywhere
+  const cap = CONFIG.carryOver * income(g);
+  const over = g.treasury - cap;
+  return `<p class="game-carry ${over > 0 ? "warn" : "muted"}">Up to ${money(cap)} carries into ${g.year + 1}; the rest
+    lapses.${over > 0 ? ` Spend ${money(over)} more or lose it.` : ""}</p>`;
 }
 
 // How many of `type` one click may build in district d: what the cap still allows and the treasury can pay for.
@@ -148,6 +160,7 @@ function report(v) {
       ${floods}
       ${shaded}
       ${r.repairs > 0 ? `<li>Repairs cost the treasury ${bn(r.repairs * 1e9)}.</li>` : ""}
+      ${r.lapsed > 0 ? `<li>${money(r.lapsed)} left unspent lapsed back to the Finance Ministry.</li>` : ""}
       ${online}
       ${r.science ? `<li>Universities added ${r.science} Science.</li>` : ""}
       ${r.income != null ? `<li>Budget for ${r.year + 1}: ${money(r.income)}.</li>` : ""}
@@ -202,7 +215,8 @@ export function render(el, v) {
       <button type="button" class="game-close" data-act="close" aria-label="Leave the game (Esc); it is saved" title="Leave (saved)">✕</button>
     </div>
     ${stats(v)}
-    ${g.over ? ending(v) : `<button type="button" class="game-btn game-end" data-act="end">End ${g.year} ▸</button>`}
+    ${g.over ? ending(v) : `<button type="button" class="game-btn game-end" data-act="end">End ${g.year} ▸</button>
+      ${carryNote(g)}`}
     ${lenses(v)}
     ${district(v)}
     ${report(v)}

@@ -23,6 +23,9 @@ export const CONFIG = {
   floodMultiplier: 4,
   floodMaxShare: 0.5, // no flood takes more than this share of a district's GDP
   treasuryRepairShare: 0.5, // the treasury pays this share of flood damage
+  // Unspent money carried into the next year is capped at this many years' income; the rest lapses (goes back to the
+  // Finance Ministry), so stopping building doesn't pile up hundreds of billions. One year still lets you save up.
+  carryOver: 1,
   score: { gdp: 0.5, science: 0.25, fairness: 0.25, scienceRef: 1400, floodWeight: 1 }, // Science counts as sqrt(science / scienceRef)
   poorestStates: 5,
 };

@@ -119,9 +119,12 @@ export function endTurn(game) {
   next.science += science;
   next.floodLoss += floodLoss;
   next.treasury -= repairs;
+  // Money above the carry-over cap lapses at year end (the cap is this year's income, from the pre-growth game).
+  const lapsed = Math.max(0, next.treasury - CONFIG.carryOver * income(game));
+  next.treasury -= lapsed;
   const after = snapshot(next);
   const report = {
-    year, science, online, floods, repairs,
+    year, science, online, floods, repairs, lapsed,
     gdpChange: after.gdp / before.gdp - 1,
     perResChange: after.perRes / before.perRes - 1,
   };
