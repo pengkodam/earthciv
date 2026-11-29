@@ -4,7 +4,7 @@
 
 import { readFileSync } from "node:fs";
 import { newGame, income, CONFIG } from "../web/js/ext/game/state.js";
-import { build, endTurn, parkGain, score, upkeepDue, verdict } from "../web/js/ext/game/rules.js";
+import { build, endTurn, expectedRepairs, parkGain, score, upkeepDue, verdict } from "../web/js/ext/game/rules.js";
 
 const arg = (name, fallback) => {
   const k = process.argv.indexOf(`--${name}`);
@@ -69,6 +69,14 @@ const forestAware = (game, id, type) => type !== "park" || parkGain(game, byId(g
 // Keeps next year's running costs under half the budget, so later years still have money to build with.
 const lean = (game) => upkeepDue({ ...game, year: game.year + 1 }) < 0.5 * income(game);
 const forested = (a, b) => b.forestAt[0] - a.forestAt[0];
+// The same strategy, but it keeps back this year's upkeep plus a repair reserve (rules.expectedRepairs, as the panel
+// shows it) by hiding that money from the spender. Paired with its spend-all twin by seed below.
+const reserve = (strategy, size) => (game, memo) => {
+  const want = upkeepDue(game) + expectedRepairs(game)[size];
+  const keep = Math.max(0, Math.min(game.treasury, want));
+  const g = strategy({ ...game, treasury: game.treasury - keep }, memo);
+  return { ...g, treasury: g.treasury + keep };
+};
 
 // GAME.md's four, plus two that test the fairness and flood trade-offs.
 const STRATEGIES = {
@@ -89,9 +97,17 @@ const STRATEGIES = {
   forestAware: spender(["park", "university", "defences"], poorest, forestAware),
   leanAware: spender(["park", "university", "defences"], poorest, (g, id, t) => lean(g) && forestAware(g, id, t)),
   forestParks: spender(["park"], forested),
+  // Holding money back for flood repairs (GAME.md): the likely bill, and the bill if every state floods.
+  forestAwareLikely: reserve(spender(["park", "university", "defences"], poorest, forestAware), "likely"),
+  forestAwareBad: reserve(spender(["park", "university", "defences"], poorest, forestAware), "bad"),
+  mix121Likely: reserve(spender(["park", "university", "university", "defences"]), "likely"),
 };
+const TWINS = [["forestAwareLikely", "forestAware"], ["forestAwareBad", "forestAware"], ["mix121Likely", "mix121"]];
+const SPEND_ALL = ["parks", "universities", "spread", "poorFirst", "defences", "mix211", "mix121", "mix112", "mix211poor",
+  "allOut", "forestAware", "forestParks"];
 const SINGLE = ["parks", "universities"];
-const MIXES = ["spread", "poorFirst", "mix211", "mix121", "mix112", "mix211poor", "allOut", "forestAware", "leanAware"];
+const MIXES = ["spread", "poorFirst", "mix211", "mix121", "mix112", "mix211poor", "allOut", "forestAware", "leanAware",
+  "forestAwareLikely", "forestAwareBad", "mix121Likely"];
 
 function finish(seed, strategy) {
   let game = newGame(DATA, seed);
@@ -122,6 +138,11 @@ for (let seed = FIRST_SEED; seed < FIRST_SEED + GAMES; seed++) {
     if (!best || r.score.total > best.total) best = { n, total: r.score.total };
   }
   stats[best.n].wins++;
+  if (best.n) {
+    let b2 = null;
+    for (const n of names) if (!TWINS.some(([t]) => t === n) && (!b2 || stats[n].totals.at(-1) > b2.total)) b2 = { n, total: stats[n].totals.at(-1) };
+    (stats[b2.n].winsNoTwins = (stats[b2.n].winsNoTwins || 0) + 1);
+  }
 }
 const ms = performance.now() - t0;
 
@@ -147,6 +168,8 @@ const hurt = stats.nothing.hurt / GAMES;
 const bestName = names.reduce((a, b) => (means[b] > means[a] ? b : a));
 console.log("\nday 5 targets:");
 console.log(`  no strategy wins more than 60% of seeds: ${winner <= 0.6 ? "yes" : "no"} (best ${pct(winner)})`);
+console.log(`    (without the reserve twins, which copy a strategy and keep money back: best `
+  + `${pct(Math.max(...names.map((n) => stats[n].winsNoTwins || 0)) / GAMES)})`);
 console.log(`  doing nothing scores lowest: ${names.every((n) => n === "nothing" || means[n] > means.nothing) ? "yes" : "no"}`);
 console.log(`  floods hurt about a third of games (nothing built; floods cost >= ${pct(HURT)} of the score): `
   + `${hurt > 0.2 && hurt < 0.45 ? "yes" : "no"} (${pct(hurt)})`);
@@ -170,3 +193,13 @@ console.log(`  forestAware beats allOut: ${means.forestAware > means.allOut ? "y
 console.log(`  allOut is not the best strategy: ${bestName !== "allOut" ? "yes" : "no"} (best ${bestName})`);
 const losers = names.filter((n) => n !== "nothing" && means[n] < means.nothing);
 console.log(`  some strategy scores below doing nothing: ${losers.length ? "yes" : "no"} (${losers.join(", ") || "none"})`);
+console.log("holding money back (paired by seed: same floods):");
+for (const [a, b] of TWINS) {
+  const ta = stats[a].totals, tb = stats[b].totals;
+  const diff = ta.reduce((x, v, i) => x + v - tb[i], 0) / GAMES;
+  const won = ta.filter((v, i) => v > tb[i]).length / GAMES;
+  console.log(`  ${a} vs ${b}: ${diff >= 0 ? "+" : ""}${fmt(diff)} points, wins ${pct(won)} of seeds`);
+}
+// Not a target (dropped 2026-11-29): unused reserve carries over, so a bigger one only delays building a little.
+console.log(`  (bad-year reserve ${fmt(means.forestAwareBad)} vs likely ${fmt(means.forestAwareLikely)}: how big barely matters)`);
+console.log(`  no spend-all strategy tops the table: ${SPEND_ALL.includes(bestName) ? "no" : "yes"} (best ${bestName})`);

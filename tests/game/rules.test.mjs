@@ -148,14 +148,29 @@ test("flood defences halve a district's share of the damage", () => {
   const defended = floodsFor(g, g.year + 1, rng)[0].districts;
   assert.ok(Math.abs(defended[1].loss - plain[1].loss / 2) < 1e-6);
   assert.equal(defended[0].loss, plain[0].loss);
-  g = { ...g, treasury: 0 }; // nothing left to lapse, so the difference is repairs and the smaller budget alone
-  const flooded = play(g, 1).game;
-  const dry = play({ ...g, floods: { S: { ...g.floods.S, chance: 0 } } }, 1).game;
-  const repairs = flooded.floodLoss * CONFIG.treasuryRepairShare / 1e9;
-  assert.ok(repairs > 0);
-  const gdp = (g) => g.districts.reduce((s, d) => s + d.gdp, 0);
-  const lostIncome = ((gdp(dry) - gdp(flooded)) * CONFIG.budgetShare) / 1e9; // a smaller economy, a smaller budget
-  assert.ok(Math.abs(dry.treasury - flooded.treasury - repairs - lostIncome) < 1e-9, "the treasury pays half the damage");
+});
+
+test("repairs come out of money kept back, and win back lost GDP", () => {
+  const g = fixture();
+  const gdp = (x) => x.districts.reduce((s, d) => s + d.gdp, 0);
+  const dryOf = (x) => endTurn({ ...x, floods: { S: { ...x.floods.S, chance: 0 } } });
+  // Nothing kept back: nothing paid, the whole loss stays.
+  const broke = { ...g, treasury: 0 };
+  const r0 = endTurn(broke);
+  assert.ok(r0.report.repairsNeeded > 0);
+  assert.equal(r0.report.repairs, 0);
+  assert.equal(r0.report.restored, 0);
+  const loss = gdp(dryOf(broke).game) - gdp(r0.game);
+  assert.ok(Math.abs(r0.game.floodLoss - loss) < 1, "the whole loss counts");
+  // Plenty kept back: the full bill (half the loss) is paid and wins back as much GDP, so the counted loss halves.
+  const rich = { ...g, treasury: 1e6 };
+  const r1 = endTurn(rich);
+  assert.ok(Math.abs(r1.report.repairs - r1.report.repairsNeeded) < 1e-9);
+  assert.ok(Math.abs(r1.report.restored - r1.report.repairs * 1e9 * CONFIG.repairRestores) < 1);
+  // The counted loss drops by what was won back: full repairs (half the loss) times repairRestores.
+  const left = loss * (1 - CONFIG.treasuryRepairShare * CONFIG.repairRestores);
+  assert.ok(Math.abs(r1.game.floodLoss - left) < 1, `${r1.game.floodLoss} vs ${left}`);
+  assert.ok(gdp(r1.game) > gdp(r0.game));
 });
 
 test("a whole game on the real data stays finite, ends in 2040 and scores", () => {

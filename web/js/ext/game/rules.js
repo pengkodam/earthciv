@@ -104,6 +104,17 @@ export function upkeepDue(game) {
   return cost * CONFIG.upkeep;
 }
 
+// The flood repair bill to expect at the end of the current year (RM bn), from today's economy and defences: likely is
+// each state's flood year weighted by its odds, bad is every state flooding at once.
+export function expectedRepairs(game) {
+  const all = floodsFor(game, game.year, () => 0); // rng 0: every state floods
+  const share = CONFIG.treasuryRepairShare / 1e9;
+  return {
+    likely: all.reduce((a, f) => a + game.floods[f.state].chance * f.loss, 0) * share,
+    bad: all.reduce((a, f) => a + f.loss, 0) * share,
+  };
+}
+
 // Ends the current year: growth, buildings, floods and the next year's income. Returns {game, report}.
 export function endTurn(game) {
   if (game.over) return { game, report: null };
@@ -131,19 +142,29 @@ export function endTurn(game) {
   for (const f of floods) for (const x of f.districts) lossOf[x.id] = x.loss;
   for (const d of next.districts) if (lossOf[d.id]) d.gdp -= lossOf[d.id];
   const floodLoss = floods.reduce((a, f) => a + f.loss, 0);
-  const repairs = (floodLoss * CONFIG.treasuryRepairShare) / 1e9;
 
   next.science += science;
-  next.floodLoss += floodLoss;
-  next.treasury -= repairs;
   const upkeep = upkeepDue(game);
   next.treasury -= upkeep;
+  // Repairs come out of the money kept back (after upkeep): each RM paid wins back repairRestores RM of lost GDP in
+  // the flooded districts, shared by their losses. Spend everything and the damage stays.
+  const repairsNeeded = (floodLoss * CONFIG.treasuryRepairShare) / 1e9;
+  const repairs = Math.min(repairsNeeded, Math.max(0, next.treasury));
+  next.treasury -= repairs;
+  const back = floodLoss > 0 ? Math.min(1, (repairs * 1e9 * CONFIG.repairRestores) / floodLoss) : 0;
+  let restored = 0;
+  for (const d of next.districts) {
+    if (!lossOf[d.id]) continue;
+    d.gdp += lossOf[d.id] * back;
+    restored += lossOf[d.id] * back;
+  }
+  next.floodLoss += floodLoss - restored;
   // Money above the carry-over cap lapses at year end (the cap is this year's income, from the pre-growth game).
   const lapsed = Math.max(0, next.treasury - CONFIG.carryOver * income(game));
   next.treasury -= lapsed;
   const after = snapshot(next);
   const report = {
-    year, science, online, floods, repairs, upkeep, lapsed,
+    year, science, online, floods, repairs, repairsNeeded, restored, upkeep, lapsed,
     gdpChange: after.gdp / before.gdp - 1,
     perResChange: after.perRes / before.perRes - 1,
   };

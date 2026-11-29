@@ -2,7 +2,7 @@
 // report and the 2040 verdict. render(el, view) draws it from plain values; actions come back through view.on*.
 
 import { CONFIG, income } from "./state.js";
-import { damping, parkGain, upkeepDue } from "./rules.js";
+import { damping, expectedRepairs, parkGain, upkeepDue } from "./rules.js";
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const bn = (rm) => (Math.abs(rm) < 0.1e9 ? `RM ${Math.max(1, Math.round(rm / 1e6))} m` : `RM ${(rm / 1e9).toFixed(1)} bn`);
@@ -113,12 +113,29 @@ function stats(v) {
 // Under End turn: how much may carry into next year. Repairs aren't known until the year ends, so this states the cap
 // and what is over it now, not the exact amount that will lapse.
 export function carryNote(g) {
-  if (g.year >= CONFIG.endYear) return ""; // the last year: nothing carries anywhere
-  const cap = CONFIG.carryOver * income(g);
+  if (g.over) return "";
   const upkeep = upkeepDue(g);
-  const over = g.treasury - upkeep - cap;
-  return `<p class="game-carry ${over > 0 ? "warn" : "muted"}">${upkeep > 0 ? `Upkeep of ${money(upkeep)} is due at year end. ` : ""}Up to
-    ${money(cap)} carries into ${g.year + 1}; the rest lapses.${over > 0 ? ` Spend ${money(over)} more or lose it.` : ""}</p>`;
+  const bill = expectedRepairs(g);
+  const kept = g.treasury - upkeep; // what is left for repairs at year end
+  const last = g.year >= CONFIG.endYear;
+  const cap = CONFIG.carryOver * income(g);
+  // Money over the cap lapses only after repairs, so warn just about what would lapse even in a bad flood year.
+  const lapse = last ? 0 : kept - bill.bad - cap;
+  const short = kept < bill.likely;
+  const warn = lapse > 0 || short;
+  return `<p class="game-carry ${warn ? "warn" : "muted"}">At year end ${upkeep > 0 ? `upkeep of ${money(upkeep)} is paid, then ` : ""}flood
+    repairs come out of what you kept: likely ${money(bill.likely)}, ${money(bill.bad)} if every state floods. Repairs win
+    back lost GDP.${short ? ` You have ${money(Math.max(0, kept))} for them.` : ""}${last ? "" : ` Up to ${money(cap)} carries
+    into ${g.year + 1}; the rest lapses.`}${lapse > 0 ? ` At least ${money(lapse)} will lapse: spend it.` : ""}</p>`;
+}
+
+// The year's repairs, paid from what was kept back: in full, in part, or not at all.
+export function repairsLine(r) {
+  if (!(r.repairsNeeded > 0)) return "";
+  const won = `winning back ${bn(r.restored)} of lost GDP`;
+  if (r.repairs >= r.repairsNeeded - 1e-9) return `<li>Repairs paid in full (${money(r.repairs)}), ${won}.</li>`;
+  if (r.repairs > 0) return `<li>Repairs: paid ${money(r.repairs)} of the ${money(r.repairsNeeded)} needed, ${won}.</li>`;
+  return `<li>No money left for repairs: ${money(r.repairsNeeded)} went unpaid and the flood damage stays.</li>`;
 }
 
 // How many of `type` one click may build in district d: what the cap still allows and the treasury can pay for.
@@ -174,7 +191,7 @@ function report(v) {
       <li>GDP ${pct(r.gdpChange)}, GDP per resident ${pct(r.perResChange)}.</li>
       ${floods}
       ${shaded}
-      ${r.repairs > 0 ? `<li>Repairs cost the treasury ${bn(r.repairs * 1e9)}.</li>` : ""}
+      ${repairsLine(r)}
       ${r.upkeep > 0 ? `<li>Upkeep of buildings cost ${money(r.upkeep)}.</li>` : ""}
       ${r.lapsed > 0 ? `<li>${money(r.lapsed)} left unspent lapsed back to the Finance Ministry.</li>` : ""}
       ${online}

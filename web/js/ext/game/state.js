@@ -22,7 +22,10 @@ export const CONFIG = {
   // of ~87 and defences never paid back).
   floodMultiplier: 4,
   floodMaxShare: 0.5, // no flood takes more than this share of a district's GDP
-  treasuryRepairShare: 0.5, // the treasury pays this share of flood damage
+  treasuryRepairShare: 0.5, // full repairs cost this share of the flood damage, from money kept back at year end
+  // Each RM of repairs wins back this many RM of the flooded districts' lost GDP. 0.4 (simulator, 2026-11-29): keeping
+  // the likely bill back pays about half a point a game; at 1 it paid 3 and building nothing beat most strategies.
+  repairRestores: 0.4,
   // Unspent money carried into the next year is capped at this many years' income; the rest lapses (goes back to the
   // Finance Ministry), so stopping building doesn't pile up hundreds of billions. One year still lets you save up.
   carryOver: 1,

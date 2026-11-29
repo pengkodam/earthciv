@@ -3,8 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CONFIG, income, newGame } from "../../web/js/ext/game/state.js";
-import { build, canBuild, damping, endTurn, floodsFor, parkGain, score } from "../../web/js/ext/game/rules.js";
-import { carryNote, effect, fillCount, render, treeCost } from "../../web/js/ext/game/ui.js";
+import { build, canBuild, damping, endTurn, expectedRepairs, floodsFor, parkGain, score } from "../../web/js/ext/game/rules.js";
+import { carryNote, effect, fillCount, render, repairsLine, treeCost } from "../../web/js/ext/game/ui.js";
 
 const read = (f) => JSON.parse(readFileSync(new URL(`../../web/data/my/${f}.json`, import.meta.url), "utf8"));
 const DATA = Object.fromEntries(["counties", "states", "lenses", "disasters", "world"].map((f) => [f, read(f)]));
@@ -75,22 +75,39 @@ test("one click can fill a district's row: as many as the cap and the treasury a
   assert.doesNotMatch(row(g), /data-build="park" data-n=/);
 });
 
-test("the note under End turn says how much carries over and warns when more would lapse", () => {
+const flat = (html) => html.replace(/\s+/g, " ");
+
+test("the note under End turn gives the repair bills, and warns only about money that would lapse even then", () => {
   const g = newGame(DATA, 1);
-  assert.match(carryNote(g), /^<p class="game-carry muted">Up to\s+RM [\d.]+ bn carries into 2027; the rest lapses\.<\/p>$/);
-  const rich = { ...g, treasury: g.treasury + 10 };
-  assert.match(carryNote(rich), /class="game-carry warn".*Spend RM 10\.0 bn more or lose it\./s);
-  assert.equal(carryNote({ ...g, year: CONFIG.endYear }), "");
+  const bill = expectedRepairs(g);
+  const cap = income(g);
+  const note = flat(carryNote(g)); // a new game keeps its whole budget: enough for any year's repairs, nothing lapses
+  assert.match(note, /class="game-carry muted"/);
+  assert.ok(note.includes(`likely RM ${bill.likely.toFixed(1)} bn, RM ${bill.bad.toFixed(1)} bn if every state floods`), note);
+  assert.ok(note.includes(`Up to RM ${cap.toFixed(1)} bn carries into 2027; the rest lapses.`), note);
+  const rich = { ...g, treasury: cap + bill.bad + 10 };
+  assert.match(flat(carryNote(rich)), /class="game-carry warn".*At least RM 10\.0 bn will lapse: spend it\./);
+  // The last year carries nothing over, but repairs still come out of what is kept.
+  const last = flat(carryNote({ ...g, year: CONFIG.endYear }));
+  assert.ok(last.includes("flood repairs") && !last.includes("carries into"), last);
 });
 
-test("the note counts the upkeep due before saying what would lapse", () => {
+test("the note counts upkeep first and warns when too little is kept for the likely repairs", () => {
   let g = newGame(DATA, 1);
   g = build(g, "1401", "university").game;
-  g = { ...g, year: g.year + 1, treasury: income(g) + 10 }; // the university is online: its upkeep is due this year
   const upkeep = CONFIG.buildings.university.cost * CONFIG.upkeep;
-  const note = carryNote(g);
-  assert.match(note, new RegExp(`Upkeep of RM ${upkeep.toFixed(1)} bn is due at year end`));
-  assert.match(note, new RegExp(`Spend RM ${(10 - upkeep).toFixed(1)} bn more or lose it`));
+  g = { ...g, year: g.year + 1, treasury: upkeep + 0.5 }; // the university is online: its upkeep is due this year
+  const note = flat(carryNote(g));
+  assert.ok(note.includes(`upkeep of RM ${upkeep.toFixed(1)} bn is paid, then flood repairs`), note);
+  assert.match(note, /class="game-carry warn".*You have RM 0\.5 bn for them\./);
+});
+
+test("the review says whether repairs were paid in full, in part, or not at all", () => {
+  const base = { repairsNeeded: 4, restored: 0.8e9 };
+  assert.match(repairsLine({ ...base, repairs: 4, restored: 1.6e9 }), /Repairs paid in full \(RM 4\.0 bn\), winning back RM 1\.6 bn/);
+  assert.match(repairsLine({ ...base, repairs: 2 }), /paid RM 2\.0 bn of the RM 4\.0 bn needed, winning back RM 0\.8 bn/);
+  assert.match(repairsLine({ ...base, repairs: 0, restored: 0 }), /No money left for repairs: RM 4\.0 bn went unpaid/);
+  assert.equal(repairsLine({ repairsNeeded: 0, repairs: 0, restored: 0 }), "");
 });
 
 test("a park's tree cost is what the score would lose, and is far higher in forest than in the city", () => {
