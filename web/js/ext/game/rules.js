@@ -2,7 +2,7 @@
 // changes the one it was given. Randomness comes from the game's seed and the year, so a game replays exactly and a
 // saved game continues the same way it would have.
 
-import { CONFIG, income, snapshot } from "./state.js";
+import { CONFIG, forest, income, snapshot } from "./state.js";
 
 // mulberry32, seeded from (seed, year).
 export function rngFor(seed, year) {
@@ -64,6 +64,15 @@ export function buildingBonus(d, year) {
   return raw / damping(d.gdp);
 }
 
+// Roughly what one more park in d adds to the final score through growth: its share of national GDP times the
+// yearly bonus, for the years it runs until 2040, at the score's GDP weight (compounding and fairness left out).
+// In the same units as the tree penalty, so the panel and the simulator can weigh one against the other.
+export function parkGain(game, d) {
+  const national = game.districts.reduce((a, x) => a + x.gdp, 0);
+  const years = CONFIG.endYear - game.year;
+  return 100 * CONFIG.score.gdp * (d.gdp / national) * (CONFIG.buildings.park.gdpBonus / damping(d.gdp)) * years;
+}
+
 // Which states flood in `year`, and how hard. Damage is shared out by residents and halved by each flood defence.
 export function floodsFor(game, year, rng) {
   const hit = [];
@@ -85,6 +94,14 @@ export function floodsFor(game, year, rng) {
     hit.push({ state: abbr, name: f.name, loss: districts.reduce((a, x) => a + x.loss, 0), districts });
   }
   return hit;
+}
+
+// The running cost paid at the end of the current year (RM bn): every building online this year, i.e. built in an
+// earlier year. Known in advance, unlike floods.
+export function upkeepDue(game) {
+  let cost = 0;
+  for (const d of game.districts) for (const b of d.buildings) if (b.year < game.year) cost += CONFIG.buildings[b.type].cost;
+  return cost * CONFIG.upkeep;
 }
 
 // Ends the current year: growth, buildings, floods and the next year's income. Returns {game, report}.
@@ -119,12 +136,14 @@ export function endTurn(game) {
   next.science += science;
   next.floodLoss += floodLoss;
   next.treasury -= repairs;
+  const upkeep = upkeepDue(game);
+  next.treasury -= upkeep;
   // Money above the carry-over cap lapses at year end (the cap is this year's income, from the pre-growth game).
   const lapsed = Math.max(0, next.treasury - CONFIG.carryOver * income(game));
   next.treasury -= lapsed;
   const after = snapshot(next);
   const report = {
-    year, science, online, floods, repairs, lapsed,
+    year, science, online, floods, repairs, upkeep, lapsed,
     gdpChange: after.gdp / before.gdp - 1,
     perResChange: after.perRes / before.perRes - 1,
   };
@@ -150,8 +169,11 @@ export function score(game) {
   const poorGrowth = poor.reduce((a, k) => a + now.perResByState[k] / game.start.perResByState[k], 0) / poor.length;
   const fairness = poorGrowth / gdpIndex;
   const floodPenalty = (game.floodLoss / game.start.gdp) * 100 * s.floodWeight;
-  const total = 100 * (s.gdp * gdpIndex + s.science * scienceIndex + s.fairness * fairness) - floodPenalty;
-  return { total, gdpIndex, scienceIndex, fairness, floodPenalty };
+  // Tree cover the industrial parks cleared, as a share of the map's tree cover in 2026 (what the Tree cover lens shows).
+  const treeShareLost = game.start.forest > 0 ? 1 - forest(game) / game.start.forest : 0;
+  const treePenalty = treeShareLost * 100 * s.treeWeight;
+  const total = 100 * (s.gdp * gdpIndex + s.science * scienceIndex + s.fairness * fairness) - floodPenalty - treePenalty;
+  return { total, gdpIndex, scienceIndex, fairness, floodPenalty, treePenalty, treeShareLost };
 }
 
 // Plays the same seed to the same year with nothing built: what the player is measured against, so the verdict
@@ -167,8 +189,9 @@ export function baseline(fresh, year) {
 export function verdict(game, base = null) {
   const sc = score(game);
   if (game.built === 0) return "Caretaker: the economy grew on its own";
-  const b = base ? score(base) : { fairness: sc.fairness, floodPenalty: sc.floodPenalty, gdpIndex: sc.gdpIndex };
+  const b = base ? score(base) : { fairness: sc.fairness, floodPenalty: sc.floodPenalty, gdpIndex: sc.gdpIndex, treePenalty: 0 };
   if (sc.floodPenalty > 0.15 * sc.total) return "Washed out: the rain won";
+  if (sc.treePenalty - (b.treePenalty || 0) > 3) return "Cleared the forest for growth";
   if (sc.fairness - b.fairness > 0.01) return "Lifted the states that needed it";
   if (sc.fairness - b.fairness < -0.01) return "Built where it already rained money";
   if (b.floodPenalty - sc.floodPenalty > 1) return "Kept the water out";

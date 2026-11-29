@@ -26,7 +26,13 @@ export const CONFIG = {
   // Unspent money carried into the next year is capped at this many years' income; the rest lapses (goes back to the
   // Finance Ministry), so stopping building doesn't pile up hundreds of billions. One year still lets you save up.
   carryOver: 1,
-  score: { gdp: 0.5, science: 0.25, fairness: 0.25, scienceRef: 1400, floodWeight: 1 }, // Science counts as sqrt(science / scienceRef)
+  // Each year a building that is online costs this share of its price to run, so a big build-out squeezes later
+  // budgets: you can't keep everything you could buy.
+  upkeep: 0.1,
+  // Science counts as sqrt(science / scienceRef). Floods and lost tree cover are taken off the total as penalties;
+  // treeWeight 5 (simulator, 2026-11-29): parks that ignore the forest cost ~5 points, parks cut into the most
+  // forested districts score below building nothing, and universities alone still do not beat a mix (they do from 10).
+  score: { gdp: 0.5, science: 0.25, fairness: 0.25, scienceRef: 1400, floodWeight: 1, treeWeight: 5 },
   poorestStates: 5,
 };
 
@@ -65,8 +71,29 @@ function floodOdds(disasters, states, gdpByState) {
   return out;
 }
 
-export function newGame({ counties, states, lenses, disasters }, seed = 1) {
+// Each district's tree cover, as the Tree cover lens shows it: forestAt[k] is the sum over its hexes of the forest
+// share left with k industrial parks online (each takes CONFIG.buildings.park.treeLoss of the land, never below 0).
+// world: {county, counties}, the map's hex -> district table (world.json; app.w.raw in the browser).
+function forestByDistrict(world, lenses) {
+  const forest = lenses.lenses.find((l) => l.id === "forest")?.values;
+  if (!forest || !world?.county || !world?.counties) throw new Error("the game needs the forest lens and the hex map");
+  const { treeLoss } = CONFIG.buildings.park;
+  const out = {};
+  for (let i = 0; i < world.county.length; i++) {
+    const k = world.county[i], v = forest[i];
+    if (k == null || k < 0 || v == null) continue;
+    const geoid = world.counties[k]?.geoid;
+    if (!geoid) continue;
+    const id = MERGE[geoid] || geoid;
+    const sums = (out[id] ||= new Array(CONFIG.maxPerBuilding + 1).fill(0));
+    for (let n = 0; n <= CONFIG.maxPerBuilding; n++) sums[n] += Math.max(0, v - n * treeLoss);
+  }
+  return out;
+}
+
+export function newGame({ counties, states, lenses, disasters, world }, seed = 1) {
   const growthLens = lenses.lenses.find((l) => l.id === "growth").values;
+  const forestOf = forestByDistrict(world, lenses);
   const abbrOf = Object.fromEntries(states.map((s) => [s.name, MERGED_STATE[s.abbr] || s.abbr]));
   const stateGrowth = Object.fromEntries(states.map((s) => [s.abbr, s.growth]));
   const abbrRaw = Object.fromEntries(states.map((s) => [s.name, s.abbr]));
@@ -83,6 +110,7 @@ export function newGame({ counties, states, lenses, disasters }, seed = 1) {
     byId[r.geoid] = {
       id: r.geoid, geoids: [r.geoid], name: MERGED_NAME[r.geoid] || r.name, state: abbr,
       pop: r.population, gdp: r.gdp, growth: yearly(g5), treeLoss: 0, buildings: [],
+      forestAt: forestOf[r.geoid] || new Array(CONFIG.maxPerBuilding + 1).fill(0),
     };
   }
   for (const r of table(counties)) {
@@ -110,6 +138,7 @@ export function newGame({ counties, states, lenses, disasters }, seed = 1) {
     districts, floods, start: null, history: [],
   };
   game.start = snapshot(game);
+  game.start.forest = forest(game);
   game.start.poorest = Object.entries(game.start.perResByState)
     .sort((a, b) => a[1] - b[1]).slice(0, CONFIG.poorestStates).map(([abbr]) => abbr);
   game.treasury = income(game);
@@ -129,6 +158,21 @@ export function snapshot(game) {
     gdp, pop, perRes: gdp / pop,
     perResByState: Object.fromEntries(Object.entries(by).map(([k, s]) => [k, s.gdp / s.pop])),
   };
+}
+
+// Tree cover left, in hexes' worth of forest: each district's forestAt for the parks online there.
+export function forest(game) {
+  const { treeLoss } = CONFIG.buildings.park;
+  return game.districts.reduce((a, d) => a + d.forestAt[Math.min(CONFIG.maxPerBuilding, Math.round(d.treeLoss / treeLoss))], 0);
+}
+
+// A save from before trees were scored lacks forestAt and start.forest: take them from the same seed's new game.
+export function upgrade(game, fresh) {
+  if (game.start?.forest != null && game.districts.every((d) => d.forestAt)) return game;
+  const byId = new Map(fresh.districts.map((d) => [d.id, d]));
+  const districts = game.districts.map((d) => (d.forestAt ? d
+    : { ...d, forestAt: byId.get(d.id)?.forestAt || new Array(CONFIG.maxPerBuilding + 1).fill(0) }));
+  return { ...game, districts, start: { ...game.start, forest: fresh.start.forest } };
 }
 
 // The treasury's yearly income in RM billions.

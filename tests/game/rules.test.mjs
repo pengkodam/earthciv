@@ -7,7 +7,7 @@ import { baseline, build, buildingBonus, canBuild, damping, endTurn, floodsFor, 
   from "../../web/js/ext/game/rules.js";
 
 const read = (f) => JSON.parse(readFileSync(new URL(`../../web/data/my/${f}.json`, import.meta.url), "utf8"));
-const DATA = Object.fromEntries(["counties", "states", "lenses", "disasters"].map((f) => [f, read(f)]));
+const DATA = Object.fromEntries(["counties", "states", "lenses", "disasters", "world"].map((f) => [f, read(f)]));
 
 const play = (game, turns, move = (g) => g) => {
   const reports = [];
@@ -234,4 +234,14 @@ test("unspent money above a year's income lapses at year end", () => {
   let spent = newGame(DATA, 1);
   spent = { ...spent, treasury: 0 };
   assert.equal(endTurn(spent).report.lapsed, 0);
+});
+
+test("buildings cost upkeep once online, and a game with no parks loses no tree cover", () => {
+  let g = newGame(DATA, 1);
+  g = build(g, "1401", "university").game;
+  const r1 = endTurn(g); // built this year: not online yet, no upkeep
+  assert.equal(r1.report.upkeep, 0);
+  const r2 = endTurn(r1.game);
+  assert.ok(Math.abs(r2.report.upkeep - CONFIG.buildings.university.cost * CONFIG.upkeep) < 1e-9);
+  assert.equal(score(r2.game).treePenalty, 0);
 });

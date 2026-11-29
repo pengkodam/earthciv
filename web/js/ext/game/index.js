@@ -28,7 +28,7 @@ export async function install(app) {
     let storage = null;
     try { storage = window.localStorage; } catch { /* storage blocked: play without saving */ }
     session = createSession({
-      data: { counties, disasters, states: app.data.states, lenses: app.data.lenses },
+      data: { counties, disasters, states: app.data.states, lenses: app.data.lenses, world: app.w.raw },
       storage,
     });
     if (!session.resume()) session.start();

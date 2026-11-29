@@ -3,8 +3,8 @@
 // For each seed every strategy plays the same game (same floods), so their scores compare fairly.
 
 import { readFileSync } from "node:fs";
-import { newGame, CONFIG } from "../web/js/ext/game/state.js";
-import { build, endTurn, score, verdict } from "../web/js/ext/game/rules.js";
+import { newGame, income, CONFIG } from "../web/js/ext/game/state.js";
+import { build, endTurn, parkGain, score, upkeepDue, verdict } from "../web/js/ext/game/rules.js";
 
 const arg = (name, fallback) => {
   const k = process.argv.indexOf(`--${name}`);
@@ -25,7 +25,7 @@ process.argv.forEach((a, k) => {
 });
 
 const read = (f) => JSON.parse(readFileSync(new URL(`../web/data/my/${f}.json`, import.meta.url), "utf8"));
-const DATA = Object.fromEntries(["counties", "states", "lenses", "disasters"].map((f) => [f, read(f)]));
+const DATA = Object.fromEntries(["counties", "states", "lenses", "disasters", "world"].map((f) => [f, read(f)]));
 
 // Spends the whole treasury, walking the districts in `order` from where it stopped last turn and building the next
 // type from `types` that fits.
@@ -33,7 +33,7 @@ const richest = (a, b) => b.gdp - a.gdp;
 const poorest = (a, b) => a.gdp / a.pop - b.gdp / b.pop;
 const floodiest = (game) => (a, b) => game.floods[b.state].chance * game.floods[b.state].damage * b.pop / b.gdp
   - game.floods[a.state].chance * game.floods[a.state].damage * a.pop / a.gdp || richest(a, b);
-function spender(types, order = richest) {
+function spender(types, order = richest, ok = () => true) {
   return (game, memo) => {
     const sort = typeof order === "function" && order.length === 1 ? order(game) : order;
     const ids = memo.ids ||= [...game.districts].sort(sort).map((d) => d.id);
@@ -42,7 +42,8 @@ function spender(types, order = richest) {
     let misses = 0;
     while (misses < ids.length * types.length) {
       const type = types[memo.type % types.length];
-      const r = build(game, ids[memo.at % ids.length], type);
+      const id = ids[memo.at % ids.length];
+      const r = ok(game, id, type) ? build(game, id, type) : { error: "skipped" };
       if (r.error === "not enough money") break;
       if (r.error) {
         misses++;
@@ -58,6 +59,17 @@ function spender(types, order = richest) {
   };
 }
 
+// What one more park costs in score through lost tree cover (its growth gain is rules.parkGain).
+const parkTreeCost = (game, d) => {
+  const n = d.buildings.filter((b) => b.type === "park").length; // the next park is the (n+1)th, online or not
+  return n >= CONFIG.maxPerBuilding ? 0 : ((d.forestAt[n] - d.forestAt[n + 1]) / game.start.forest) * 100 * CONFIG.score.treeWeight;
+};
+const byId = (game, id) => game.districts.find((d) => d.id === id);
+const forestAware = (game, id, type) => type !== "park" || parkGain(game, byId(game, id)) > parkTreeCost(game, byId(game, id));
+// Keeps next year's running costs under half the budget, so later years still have money to build with.
+const lean = (game) => upkeepDue({ ...game, year: game.year + 1 }) < 0.5 * income(game);
+const forested = (a, b) => b.forestAt[0] - a.forestAt[0];
+
 // GAME.md's four, plus two that test the fairness and flood trade-offs.
 const STRATEGIES = {
   nothing: (game) => game,
@@ -71,9 +83,15 @@ const STRATEGIES = {
   mix121: spender(["park", "university", "university", "defences"]),
   mix112: spender(["park", "university", "defences", "defences"]),
   mix211poor: spender(["park", "park", "university", "defences"], poorest),
+  // Upkeep and trees (GAME.md): build everything regardless; skip parks that clear more trees than they earn; hold
+  // running costs down; and the worst case, parks cut into the most forested districts.
+  allOut: spender(["park", "university", "defences"], poorest),
+  forestAware: spender(["park", "university", "defences"], poorest, forestAware),
+  leanAware: spender(["park", "university", "defences"], poorest, (g, id, t) => lean(g) && forestAware(g, id, t)),
+  forestParks: spender(["park"], forested),
 };
 const SINGLE = ["parks", "universities"];
-const MIXES = ["spread", "poorFirst", "mix211", "mix121", "mix112", "mix211poor"];
+const MIXES = ["spread", "poorFirst", "mix211", "mix121", "mix112", "mix211poor", "allOut", "forestAware", "leanAware"];
 
 function finish(seed, strategy) {
   let game = newGame(DATA, seed);
@@ -87,7 +105,7 @@ function play(seed, strategy, base) {
 }
 
 const names = Object.keys(STRATEGIES);
-const stats = Object.fromEntries(names.map((n) => [n, { totals: [], penalties: [], wins: 0, hurt: 0, built: 0, verdicts: {} }]));
+const stats = Object.fromEntries(names.map((n) => [n, { totals: [], penalties: [], trees: 0, wins: 0, hurt: 0, built: 0, verdicts: {} }]));
 const t0 = performance.now();
 for (let seed = FIRST_SEED; seed < FIRST_SEED + GAMES; seed++) {
   let best = null;
@@ -97,6 +115,7 @@ for (let seed = FIRST_SEED; seed < FIRST_SEED + GAMES; seed++) {
     const s = stats[n];
     s.totals.push(r.score.total);
     s.penalties.push(r.score.floodPenalty);
+    s.trees += r.score.treePenalty;
     s.built += r.built;
     if (r.score.floodPenalty >= HURT * r.score.total) s.hurt++;
     s.verdicts[r.verdict] = (s.verdicts[r.verdict] || 0) + 1;
@@ -110,7 +129,7 @@ const pct = (x) => `${(100 * x).toFixed(0)}%`;
 const fmt = (x) => x.toFixed(1);
 console.log(`${GAMES} seeds x ${names.length} strategies, ${CONFIG.endYear - CONFIG.startYear + 1} turns each: `
   + `${(ms / 1000).toFixed(1)} s (${(ms / (GAMES * names.length)).toFixed(1)} ms a game)\n`);
-console.log("strategy        mean    min    max   wins  floods hurt  buildings  most common verdict");
+console.log("strategy        mean    min    max   wins  floods hurt  buildings  trees  most common verdict");
 for (const n of names) {
   const s = stats[n];
   const sorted = [...s.totals].sort((a, b) => a - b);
@@ -118,7 +137,7 @@ for (const n of names) {
   const [topVerdict] = Object.entries(s.verdicts).sort((a, b) => b[1] - a[1])[0];
   console.log(`${n.padEnd(14)}${fmt(mean).padStart(6)}${fmt(sorted[0]).padStart(7)}${fmt(sorted.at(-1)).padStart(7)}`
     + `${pct(s.wins / GAMES).padStart(7)}${pct(s.hurt / GAMES).padStart(13)}${String(Math.round(s.built / GAMES)).padStart(11)}`
-    + `  ${topVerdict}`);
+    + `${fmt(-s.trees / GAMES).padStart(7)}  ${topVerdict}`);
 }
 
 // GAME.md's day 5 targets.
@@ -146,3 +165,8 @@ for (const n of SINGLE) {
   console.log(`  ${n} within 15% of the best: ${means[n] >= 0.85 * means[bestName] ? "yes" : "no"} `
     + `(${pct(means[n] / means[bestName])} of it)`);
 }
+console.log("upkeep and trees (is spending everything still always right?):");
+console.log(`  forestAware beats allOut: ${means.forestAware > means.allOut ? "yes" : "no"} (${fmt(means.forestAware)} vs ${fmt(means.allOut)})`);
+console.log(`  allOut is not the best strategy: ${bestName !== "allOut" ? "yes" : "no"} (best ${bestName})`);
+const losers = names.filter((n) => n !== "nothing" && means[n] < means.nothing);
+console.log(`  some strategy scores below doing nothing: ${losers.length ? "yes" : "no"} (${losers.join(", ") || "none"})`);

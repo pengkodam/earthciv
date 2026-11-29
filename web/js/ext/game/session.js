@@ -2,7 +2,7 @@
 // to one slot in `storage` (the browser's localStorage, or any object with getItem / setItem / removeItem). No DOM, so
 // node can drive it; the interface listens with on().
 
-import { load, newGame, serialise } from "./state.js";
+import { load, newGame, serialise, upgrade } from "./state.js";
 import { baseline, build as buildRule, canBuild, endTurn as endTurnRule, score, verdict } from "./rules.js";
 
 export const SAVE_KEY = "myciv-game-v1";
@@ -47,7 +47,8 @@ export function createSession({ data, storage = null, key = SAVE_KEY }) {
     resume() {
       const saved = read();
       if (!saved) return null;
-      game = saved;
+      // A save from before trees were scored gets them from the same seed's new game (its 2026 tree cover).
+      game = upgrade(saved, newGame(data, saved.seed));
       emit("resume");
       return game;
     },

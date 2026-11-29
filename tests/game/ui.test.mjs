@@ -2,12 +2,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CONFIG, newGame } from "../../web/js/ext/game/state.js";
-import { build, canBuild, damping, floodsFor, score } from "../../web/js/ext/game/rules.js";
-import { carryNote, effect, fillCount, render } from "../../web/js/ext/game/ui.js";
+import { CONFIG, income, newGame } from "../../web/js/ext/game/state.js";
+import { build, canBuild, damping, endTurn, floodsFor, parkGain, score } from "../../web/js/ext/game/rules.js";
+import { carryNote, effect, fillCount, render, treeCost } from "../../web/js/ext/game/ui.js";
 
 const read = (f) => JSON.parse(readFileSync(new URL(`../../web/data/my/${f}.json`, import.meta.url), "utf8"));
-const DATA = Object.fromEntries(["counties", "states", "lenses", "disasters"].map((f) => [f, read(f)]));
+const DATA = Object.fromEntries(["counties", "states", "lenses", "disasters", "world"].map((f) => [f, read(f)]));
 const points = (text) => Number(text.match(/GDP growth \+([\d.]+) point/)[1]);
 
 test("the Build row shows the bonus the rules give in this district", () => {
@@ -77,8 +77,41 @@ test("one click can fill a district's row: as many as the cap and the treasury a
 
 test("the note under End turn says how much carries over and warns when more would lapse", () => {
   const g = newGame(DATA, 1);
-  assert.match(carryNote(g), /^<p class="game-carry muted">Up to RM [\d.]+ bn carries into 2027; the rest\s+lapses\.<\/p>$/);
+  assert.match(carryNote(g), /^<p class="game-carry muted">Up to\s+RM [\d.]+ bn carries into 2027; the rest lapses\.<\/p>$/);
   const rich = { ...g, treasury: g.treasury + 10 };
   assert.match(carryNote(rich), /class="game-carry warn".*Spend RM 10\.0 bn more or lose it\./s);
   assert.equal(carryNote({ ...g, year: CONFIG.endYear }), "");
+});
+
+test("the note counts the upkeep due before saying what would lapse", () => {
+  let g = newGame(DATA, 1);
+  g = build(g, "1401", "university").game;
+  g = { ...g, year: g.year + 1, treasury: income(g) + 10 }; // the university is online: its upkeep is due this year
+  const upkeep = CONFIG.buildings.university.cost * CONFIG.upkeep;
+  const note = carryNote(g);
+  assert.match(note, new RegExp(`Upkeep of RM ${upkeep.toFixed(1)} bn is due at year end`));
+  assert.match(note, new RegExp(`Spend RM ${(10 - upkeep).toFixed(1)} bn more or lose it`));
+});
+
+test("a park's tree cost is what the score would lose, and is far higher in forest than in the city", () => {
+  const g = newGame(DATA, 1);
+  const kl = g.districts.find((x) => x.id === "1401");
+  const forest = [...g.districts].sort((a, b) => (b.forestAt[0] - b.forestAt[1]) - (a.forestAt[0] - a.forestAt[1]))[0];
+  assert.ok(treeCost(forest, g) > 20 * treeCost(kl, g), `${forest.name} ${treeCost(forest, g)} vs KL ${treeCost(kl, g)}`);
+  // Build it and bring it online: the score's tree penalty is exactly the cost the panel showed.
+  let h = build(g, forest.id, "park").game;
+  h = endTurn(endTurn(h).game).game;
+  assert.ok(Math.abs(score(h).treePenalty - treeCost(forest, g)) < 1e-9);
+  assert.match(effect("park", forest, g), /from tree cover \(it clears 2% of the land here\)$/);
+});
+
+test("the park row weighs growth and trees in the same score points: worth it in KL, not in Belaga", () => {
+  const g = newGame(DATA, 1);
+  const kl = g.districts.find((x) => x.id === "1401");
+  const belaga = g.districts.find((x) => x.name === "Belaga");
+  assert.ok(parkGain(g, kl) > treeCost(kl, g), `KL +${parkGain(g, kl)} vs −${treeCost(kl, g)}`);
+  assert.ok(parkGain(g, belaga) < treeCost(belaga, g), `Belaga +${parkGain(g, belaga)} vs −${treeCost(belaga, g)}`);
+  const text = effect("park", belaga, g);
+  const [, plus, minus] = text.match(/about \+([\d.]+) from growth, −([\d.]+) from tree cover/).map(Number);
+  assert.ok(plus < minus, text);
 });

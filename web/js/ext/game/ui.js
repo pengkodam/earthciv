@@ -2,7 +2,7 @@
 // report and the 2040 verdict. render(el, view) draws it from plain values; actions come back through view.on*.
 
 import { CONFIG, income } from "./state.js";
-import { damping } from "./rules.js";
+import { damping, parkGain, upkeepDue } from "./rules.js";
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const bn = (rm) => (Math.abs(rm) < 0.1e9 ? `RM ${Math.max(1, Math.round(rm / 1e6))} m` : `RM ${(rm / 1e9).toFixed(1)} bn`);
@@ -20,7 +20,13 @@ const points = (x) => {
 // district's damping, and for defences what a flood year costs here now (rules.floodsFor, before this defence).
 export function effect(type, d, game) {
   const { park, university, defences } = CONFIG.buildings;
-  if (type === "park") return `GDP growth ${points(park.gdpBonus / damping(d.gdp))} a year here; tree cover −2%`;
+  if (type === "park") {
+    const cost = treeCost(d, game);
+    // Both sides in final-score points, so a big growth rate in a small district doesn't read as a win over its forest.
+    const sp = (x, sign) => (x < 0.005 ? "almost nothing" : `${sign}${x >= 0.05 ? x.toFixed(1) : x.toFixed(2)}`);
+    return `GDP growth ${points(park.gdpBonus / damping(d.gdp))} a year here. Score by 2040: ${sp(parkGain(game, d), "about +")} `
+      + `from growth, ${sp(cost, "−")} from tree cover (it clears 2% of the land here)`;
+  }
   if (type === "university") {
     return `Science +${university.science} a year; GDP growth ${points(university.gdpBonus / damping(d.gdp))} here after `
       + `${university.delay} years`;
@@ -34,6 +40,13 @@ export function effect(type, d, game) {
   const now = full * Math.pow(defences.floodFactor, built);
   return `Halves flood damage here: ${f.name} floods in ${Math.round(f.chance * 100)}% of years, costing this district `
     + `about ${bn(now)} each time${built ? ` with ${built} defence${built > 1 ? "s" : ""}` : ""}`;
+}
+
+// Score points one more park in d would cost through tree cover (rules.score's tree penalty, from forestAt).
+export function treeCost(d, game) {
+  const n = d.buildings.filter((b) => b.type === "park").length;
+  if (n >= CONFIG.maxPerBuilding || !(game.start.forest > 0)) return 0;
+  return ((d.forestAt[n] - d.forestAt[n + 1]) / game.start.forest) * 100 * CONFIG.score.treeWeight;
 }
 
 export function injectCss() {
@@ -102,9 +115,10 @@ function stats(v) {
 export function carryNote(g) {
   if (g.year >= CONFIG.endYear) return ""; // the last year: nothing carries anywhere
   const cap = CONFIG.carryOver * income(g);
-  const over = g.treasury - cap;
-  return `<p class="game-carry ${over > 0 ? "warn" : "muted"}">Up to ${money(cap)} carries into ${g.year + 1}; the rest
-    lapses.${over > 0 ? ` Spend ${money(over)} more or lose it.` : ""}</p>`;
+  const upkeep = upkeepDue(g);
+  const over = g.treasury - upkeep - cap;
+  return `<p class="game-carry ${over > 0 ? "warn" : "muted"}">${upkeep > 0 ? `Upkeep of ${money(upkeep)} is due at year end. ` : ""}Up to
+    ${money(cap)} carries into ${g.year + 1}; the rest lapses.${over > 0 ? ` Spend ${money(over)} more or lose it.` : ""}</p>`;
 }
 
 // How many of `type` one click may build in district d: what the cap still allows and the treasury can pay for.
@@ -131,6 +145,7 @@ function district(v) {
     return `<div class="game-build">
       <span class="ic" aria-hidden="true">${ICON[type]}</span>
       <span class="nm"><b>${esc(spec.name)}</b> · ${have}/${CONFIG.maxPerBuilding}${pending ? ` (${pending} from next year)` : ""}
+        · ${money(spec.cost * CONFIG.upkeep)} a year to run
         <small>${esc(effect(type, d, v.game))}</small></span>
       <span class="bt"><button type="button" class="game-btn" data-build="${type}" ${check.ok ? "" : `disabled title="${esc(check.reason)}"`}
         aria-label="Build ${esc(spec.name)} in ${esc(d.name)} for ${money(spec.cost)}">${money(spec.cost)}</button>${fill}</span>
@@ -160,6 +175,7 @@ function report(v) {
       ${floods}
       ${shaded}
       ${r.repairs > 0 ? `<li>Repairs cost the treasury ${bn(r.repairs * 1e9)}.</li>` : ""}
+      ${r.upkeep > 0 ? `<li>Upkeep of buildings cost ${money(r.upkeep)}.</li>` : ""}
       ${r.lapsed > 0 ? `<li>${money(r.lapsed)} left unspent lapsed back to the Finance Ministry.</li>` : ""}
       ${online}
       ${r.science ? `<li>Universities added ${r.science} Science.</li>` : ""}
@@ -188,11 +204,12 @@ function ending(v) {
         ${row("Science", v.game.science, v.baseScience, (n) => n.toFixed(0))}
         ${row("Fairness", s.fairness, b.fairness, (n) => n.toFixed(2))}
         ${row("Flood losses", s.floodPenalty, b.floodPenalty, (n) => `−${n.toFixed(1)}`, -1)}
+        ${row("Tree cover cleared", s.treePenalty, b.treePenalty, (n) => `−${n.toFixed(1)}`, -1)}
         ${row("<b>Score</b>", s.total, b.total, (n) => `<b>${n.toFixed(0)}</b>`)}
       </tbody>
     </table>
     <p class="muted">GDP per resident is against 2026. Fairness is how the five poorest states' GDP per resident grew,
-      against the nation's (above 1: they caught up).</p>
+      against the nation's (above 1: they caught up). Floods and cleared tree cover are points off the score.</p>
   </div>`;
 }
 

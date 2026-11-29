@@ -6,7 +6,7 @@ import { createSession, SAVE_KEY } from "../../web/js/ext/game/session.js";
 import { serialise } from "../../web/js/ext/game/state.js";
 
 const read = (f) => JSON.parse(readFileSync(new URL(`../../web/data/my/${f}.json`, import.meta.url), "utf8"));
-const DATA = Object.fromEntries(["counties", "states", "lenses", "disasters"].map((f) => [f, read(f)]));
+const DATA = Object.fromEntries(["counties", "states", "lenses", "disasters", "world"].map((f) => [f, read(f)]));
 
 // localStorage in miniature.
 const memory = () => {
@@ -99,4 +99,19 @@ test("new game clears the save; moves without a game are refused", () => {
   s.clear();
   assert.equal(s.game, null);
   assert.equal(storage.map.size, 0);
+});
+
+test("a save from before trees were scored resumes with a finite score", () => {
+  const store = memory();
+  const s = createSession({ data: DATA, storage: store });
+  s.start(5);
+  s.build(s.game.districts[0].id, "park");
+  const old = JSON.parse(serialise(s.game));
+  for (const d of old.districts) delete d.forestAt;
+  delete old.start.forest;
+  store.setItem(SAVE_KEY, JSON.stringify(old));
+  const again = createSession({ data: DATA, storage: store });
+  assert.ok(again.resume());
+  assert.ok(Number.isFinite(again.score().total));
+  assert.ok(again.game.districts.every((d) => d.forestAt.length === 4));
 });
